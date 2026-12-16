@@ -1,13 +1,15 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "pycorio2"
-version = "0.3.2a1"
+version = "0.4.0a1"
 description = "Python control library for legacy tvONE CORIO2 video processors"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = []
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -18,6 +20,10 @@ classifiers = [
 
 [project.optional-dependencies]
 serial = ["pyserial>=3.5"]
+
+[project.urls]
+Repository = "https://github.com/zeroinfinity2/pycorio2"
+Issues = "https://github.com/zeroinfinity2/pycorio2/issues"
 
 [project.scripts]
 pycorio2 = "pycorio2.cli:main"

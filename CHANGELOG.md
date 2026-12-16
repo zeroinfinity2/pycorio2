@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0a1 — Ethernet recovery
+
+- Adds an opt-in Ethernet supervisor with capped exponential backoff, idle
+  firmware heartbeat, and read-only identity, context and supported geometry
+  synchronization before publishing a new ready generation.
+- Status and generation-tagged observations can be polled from a UI. Commands
+  bind to one ready generation and interrupted writes or profile applies are
+  never replayed. Profile records and backups use the existing schema and store.
+- Adds loopback failure tests, GitHub CI and MIT distribution metadata.
+- Reconnection has been exercised in simulation. Hardware evidence below
+  applies to the tagged baseline.
+
 ## 0.3.2a1 — ACK-driven batch profile restoration
 
 - Prior live 0.3.1a1 pacing benchmark: 40 reads per stage, 250 ms=12.677s,
@@ -14,8 +26,9 @@
   reconciles at the end. Strict and fast preserved. Unknown/invalid frames,
   conflicting observations, overflow and mismatches halt; no automatic replay.
 - Five-field simulated counts: strict 483, fast 278, batch 95 (apply only).
-  Real batch performance and event behavior pending bench validation. Returned
-  elapsed_seconds excludes the CLI preview and interactive confirmation.
+  The owner reported approximately 5.75 seconds for a live three-field batch
+  restore. The returned elapsed_seconds excludes the CLI preview and
+  interactive confirmation.
 - A silent noncritical state change may only be caught at final verification;
   do not use the panel or other device clients during batch. No timing, source,
   power or native preset commands are added.

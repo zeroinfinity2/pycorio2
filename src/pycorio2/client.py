@@ -123,6 +123,23 @@ class Corio2:
         if threading.current_thread() is not self._reader:
             self._reader.join(timeout=self._timeout + 0.5)
 
+    def _wait_for_disconnect(self, timeout: float) -> str | None:
+        with self._condition:
+            if self._condition.wait_for(lambda: self._closed, timeout=timeout):
+                return self._reason
+            return None
+
+    def _heartbeat_if_idle(self, interval: float) -> None:
+        # A queued heartbeat could delay a caller or interleave with a profile
+        # operation. Skip it when the operation lock is busy.
+        if not self._operation.acquire(blocking=False):
+            return
+        try:
+            if time.monotonic() - self._last_completed >= interval:
+                self.read("firmware")
+        finally:
+            self._operation.release()
+
     def cached(self, address: Address) -> Observation | None:
         """Last observation, with age available from its monotonic timestamp."""
         with self._condition:
@@ -276,8 +293,9 @@ class Corio2:
             raise UnsupportedOperation("Initial profile support requires RGB/DVI, "
                                        "Advanced aspect mode, output type 1 and enabled window/output")
 
-    def _snapshot_pass(self) -> tuple[dict[str, int], dict[str, int]]:
-        context = self._context()
+    def _snapshot_pass(self, context: dict[str, int] | None = None) -> tuple[dict[str, int], dict[str, int]]:
+        if context is None:
+            context = self._context()
         self._validate_context(context)
         geometry = {name: self.read(name, source=context["window_source"])
                     for name in GEOMETRY_FIELDS}
