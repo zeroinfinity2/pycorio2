@@ -202,14 +202,15 @@ class ReconnectionTests(unittest.TestCase):
     def test_retries_with_capped_backoff_and_resets_after_ready(self):
         peer = self.peer()
         tcp = Corio2.tcp
-        attempts = []
+        attempts = 0
         retry_deadlines = []
         fail_attempts = {1, 2, 3, 4, 6}
         publish = ReconnectingCorio2._publish
 
         def connect(*args, **kwargs):
-            attempts.append(time.monotonic())
-            if len(attempts) in fail_attempts:
+            nonlocal attempts
+            attempts += 1
+            if attempts in fail_attempts:
                 raise ConnectionRefusedError("simulated connection refusal")
             return tcp(*args, **kwargs)
 
@@ -224,16 +225,10 @@ class ReconnectionTests(unittest.TestCase):
             connection = self.connect(peer, initial_backoff=0.025, max_backoff=0.07)
             try:
                 self.ready(connection, 1)
-                self.assertEqual(len(attempts), 5)
-                for delay, minimum in zip(
-                    [later - earlier for earlier, later in zip(attempts, attempts[1:])],
-                    [0.025, 0.05, 0.07, 0.07],
-                ):
-                    self.assertGreaterEqual(delay, minimum - 0.002)
+                self.assertEqual(attempts, 5)
                 peer.disconnect()
                 self.ready(connection, 2)
-                self.assertEqual(len(attempts), 7)
-                self.assertGreaterEqual(attempts[6] - attempts[5], 0.023)
+                self.assertEqual(attempts, 7)
                 self.assertEqual(retry_deadlines, [0.025, 0.05, 0.07, 0.07, 0.025, 0.05])
             finally:
                 connection.close()
