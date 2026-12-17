@@ -1,0 +1,188 @@
+name: Publish tagged release to PyPI
+
+run-name: PyPI release ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, such as v0.4.0a1
+        required: true
+        type: string
+      publish:
+        description: Upload to production PyPI
+        default: false
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: pypi-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      artifact: ${{ steps.release.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.15"
+      - name: Install build tools
+        run: python -m pip install build==1.6.1 twine==7.0.0
+      - name: Validate the tag
+        id: release
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import subprocess
+          import tomllib
+
+          from packaging.version import InvalidVersion, Version
+
+          if os.environ["GITHUB_REF"] != "refs/heads/main":
+              raise SystemExit("Run this workflow from main.")
+
+          tag = os.environ["RELEASE_TAG"]
+          try:
+              version = Version(tag)
+          except InvalidVersion:
+              raise SystemExit("Enter a tag in v<version> form.") from None
+          if tag != f"v{version}" or version.local is not None:
+              raise SystemExit("Enter a canonical v<version> tag for a public PyPI version.")
+
+          resolved = subprocess.run(
+              ["git", "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}"],
+              capture_output=True, text=True,
+          )
+          if resolved.returncode:
+              raise SystemExit(f"Release tag {tag} does not exist.")
+          commit = resolved.stdout.strip()
+          ancestry = subprocess.run(
+              ["git", "merge-base", "--is-ancestor", commit, os.environ["GITHUB_SHA"]],
+          )
+          if ancestry.returncode:
+              raise SystemExit(f"Release tag {tag} must point to a commit on main.")
+
+          config = subprocess.check_output(["git", "show", f"{commit}:pyproject.toml"])
+          project = tomllib.loads(config.decode())["project"]
+          if project["name"] != "pycorio2" or project.get("version") != str(version):
+              raise SystemExit(f"The pycorio2 version in the tagged source must match {tag}.")
+
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+              print(f"commit={commit}", file=output)
+              print(f"version={version}", file=output)
+              print(f"artifact=pycorio2-{version}-{os.environ['GITHUB_RUN_ATTEMPT']}", file=output)
+          print(f"Building {tag} from commit {commit}")
+          PY
+      - name: Build and check the tagged distributions
+        env:
+          RELEASE_COMMIT: ${{ steps.release.outputs.commit }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          mkdir release-source
+          git archive --format=tar "$RELEASE_COMMIT" | tar -xf - -C release-source
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct "$RELEASE_COMMIT")"
+          python -m build --outdir dist release-source
+          python -m twine check --strict dist/*
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          from packaging.utils import parse_sdist_filename, parse_wheel_filename
+          from packaging.version import Version
+
+          dist = Path("dist")
+          wheels = list(dist.glob("*.whl"))
+          sources = list(dist.glob("*.tar.gz"))
+          expected = ("pycorio2", Version(os.environ["RELEASE_VERSION"]))
+          if len(wheels) != 1 or len(sources) != 1 or len(list(dist.iterdir())) != 2:
+              raise SystemExit("Expected exactly one wheel and one source distribution.")
+          if parse_wheel_filename(wheels[0].name)[:2] != expected:
+              raise SystemExit("The built wheel does not match the selected release.")
+          if parse_sdist_filename(sources[0].name) != expected:
+              raise SystemExit("The built source distribution does not match the selected release.")
+          PY
+          sha256sum dist/*
+      - name: Test the installed wheel
+        run: |
+          python -m pip install --no-index --no-deps dist/*.whl
+          python -m unittest discover -s release-source/tests
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ${{ steps.release.outputs.artifact }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/pycorio2/${{ needs.build.outputs.version }}/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: dist
+      - name: Check for files already on PyPI
+        id: existing
+        env:
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          from hashlib import sha256
+          import json
+          import os
+          from pathlib import Path
+          from urllib.error import HTTPError
+          from urllib.parse import quote
+          from urllib.request import urlopen
+
+          version = quote(os.environ["RELEASE_VERSION"], safe="")
+          files = {path.name: path for path in Path("dist").iterdir()}
+          try:
+              with urlopen(f"https://pypi.org/pypi/pycorio2/{version}/json", timeout=15) as response:
+                  published = json.load(response)["urls"]
+          except HTTPError as error:
+              if error.code != 404:
+                  raise
+              published = []
+
+          for item in published:
+              path = files.get(item["filename"])
+              if (
+                  path is None
+                  or item["yanked"]
+                  or sha256(path.read_bytes()).hexdigest() != item["digests"]["sha256"]
+              ):
+                  raise SystemExit(f"PyPI already has an unexpected file for this version: {item['filename']}")
+              print(f"Already on PyPI with the same hash: {path.name}")
+          for item in published:
+              files[item["filename"]].unlink()
+
+          pending = "true" if any(Path("dist").iterdir()) else "false"
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+              print(f"pending={pending}", file=output)
+          PY
+      - name: Publish remaining files to PyPI
+        if: steps.existing.outputs.pending == 'true'
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
