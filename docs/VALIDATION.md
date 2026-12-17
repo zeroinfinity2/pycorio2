@@ -16,9 +16,11 @@ Bench evidence: original RackIO CORIO handoff (December 2026), LIVE_RESULTS.md, 
 | Source aspect 0x240, channel 0x11 | Fill → Aspect → Fill, readback | Guarded write and readback; offline tested |
 | Other geometry, window and resolution IDs | Confirmed reads | Named read/profile capture; offline tested |
 | Serial transport 57600 8N1 | Vendor documented; no physical serial test in supplied evidence | Optional adapter excluded from current hardware scope |
-| Complete profile capture | Prototype only, no live acceptance | Two-pass read-only capture, offline tested |
+| Profile capture and same-context restore | Live software profile switching and shrink-enable transitions reported | Stable capture, guarded apply and immutable local backups |
+| ACK-driven batch restore | Owner reported about 5.75 seconds for a three-field restore | Opt-in batch mode with separate readback and final reconciliation |
+| Automatic Ethernet recovery | Pending device acceptance | Loopback coverage for EOF, heartbeat loss, failed synchronization, and interrupted writes and batches |
 | Native preset select/recall | Preset 2 recalled in prior experiment | Deferred; fixtures verify protocol only |
-| Full profile apply, timing editing, preset storage | Not established | Deferred; not exposed |
+| Timing definition editing and preset storage | Outside the current hardware scope | Deferred |
 
 ## 0.2 experimental geometry writes
 
@@ -46,12 +48,19 @@ Confirmed request and reply examples (each followed by CR):
 
 Error responses echo the rejected command without ACK; a valid unsolicited value and a valid solicited value have the same flag. The client matches the full address and, for writes, the requested payload. A clamped write can therefore expire rather than report a definitive ACK; this is intentionally treated as uncertain. A disconnected/timed-out session clears the cache. It cannot distinguish a same-address event coinciding with a request, and even repeated readbacks provide only best-effort consistency. A successful fresh read must not be interpreted as proof of causation.
 
-## Hardware acceptance procedure (0.1 steps reported by owner; new 0.2 tests pending)
+## Read-only Ethernet recovery acceptance
 
-1. Stop any other device clients. Install locally on a computer on the scaler's LAN.
-2. Run identity and diagnostics. Compare IDs to prior results (118/94/570) and live display; check changing diagnostics against the equipment, not archived numbers.
-3. Read horizontal shift and source aspect. Use watch while adjusting H shift from the panel; confirm observations follow the display. Restore original value manually.
-4. Capture an Advanced RGB/DVI profile twice without changing settings. Compare context and geometry sections, ignoring capture timestamps. Confirm no visual or stored preset changes. Manually change one geometry field, capture again and inspect the difference.
-5. Disconnect Ethernet during a read; confirm error, no stale cache, then reconnect with a new client.
-6. Only after the read-only checks pass, individually authorize the two opt-in write tests, recording original values and verifying physical output and readback before/after manual restoration. Never run an unknown timing experiment with the CRT connected.
-7. RS-232 test separately, with Ethernet client stopped, documented electrical interface and matching serial configuration.
+1. Stop other control clients. Start `ReconnectingCorio2` with writes disabled and
+   the configured Ethernet endpoint. Observe synchronization and check the
+   ready snapshot against the target identity (118/94/570) and live display.
+2. Interrupt Ethernet while idle and record how long it takes for ready status
+   and its snapshot to disappear. Restore Ethernet and wait for a new ready
+   generation. Compare the fresh context and geometry with the front panel.
+3. Repeat during a read. Check that the old call returns a connection error,
+   updates from that generation stop and a new read succeeds on the next
+   generation. Confirm a command queued for the old generation is rejected.
+4. Close the supervisor during backoff and confirm that it stops reconnecting.
+
+Use a loopback peer for interrupted-write and batch recovery tests. Observe the
+uncertain result, verify the pre-apply backup, and count the commands on the
+replacement connection to confirm that no writes were replayed.

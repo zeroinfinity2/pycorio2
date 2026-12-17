@@ -2,7 +2,11 @@
 
 An independent Python library for legacy tvONE CORIO2 scalers and video processors. Built with RackIO's C2-6104A workflow in mind, but without a RackIO dependency.
 
-**Version: 0.3.2a1 (batch restore development alpha).** Initial target: C2-6104A, product ID 118, board ID 94, firmware 570. No claim of compatibility with CORIOmaster or other modern tvONE product families. The 0.1.0a1 Ethernet baseline passed live validation on the target unit (see CHANGELOG.md). Both shifts, zoom axes, shrink axes (enabled), shrink enable and Fill/Aspect have live validation. Smoothing passed value readback/restoration; no visual effect was observed during that test. 0.3.0a1 passed live same-context profile switching, including the shrink-enable transitions. 0.3.1a1 zero-gap reads, H-shift writes and fast shrink-profile switches in both directions passed live. The new batch mode requires separate live validation. Optional RS-232 is retained but outside current release testing.
+**Development version 0.4.0a1** targets the C2-6104A with product ID 118,
+board ID 94 and firmware 570. The tagged 0.3.2a1 baseline has live Ethernet
+coverage for front-panel observations, geometry, source aspect and same-context
+profile restoration. Automatic Ethernet recovery in 0.4.0a1 has loopback
+coverage. See the [changelog](CHANGELOG.md) for the hardware evidence.
 
 ## Install for development
 
@@ -74,15 +78,6 @@ The Python method `set_geometry(name, value, expected_current=None, expected_con
 
 No output timing, aspect adjustment mode, source selection, freeze, power, native preset recall/store, firmware, HDCP, resolution-database or factory-reset writes are exposed in this alpha.
 
-### Integrating with RackIO
-
-- Own one client in a worker/service; the public API is synchronous and blocks while requests are in flight. Do not call it from the touchscreen event loop.
-- Keep the device endpoint in RackIO configuration. Do not embed a site-specific IP address in this package.
-- Poll `drain_updates()` and periodically reconcile with explicit reads. Check observation age and connection state; after disconnect cached values are cleared.
-- Connection failure or response timeout retires the session. Open a new client with backoff, read fresh identity and context, and never replay a write automatically.
-- Initial TCP defaults (3-second timeout and 250 ms between completed requests and next transmission) reflect previous successful bench tests. Reducing these settings has not been validated.
-- Guarded software-profile apply awaits live acceptance; native preset recall, timing identity, auto-reconnection and faster apply are later milestones.
-
 ### Shrink dependency investigation
 
 The 0.2.0a1 bench readback and physical front-panel event test established that
@@ -100,7 +95,8 @@ disable shrink. It verifies the entire captured state at each step and stops on 
 side effects; no automatic retry or rollback. If interrupted, inspect the unit and restore the
 documented original values manually as appropriate. Allow roughly 2–3 minutes excluding prompts.
 A successful readback and restoration don't establish visual effect unless the operator saw it.
-The experimental API also accepts shrink_enable 0 or 1, but it is not yet live validated.
+Later bench tests confirmed shrink-enable transitions and H/V shrink changes
+with shrink enabled. See the [changelog](CHANGELOG.md).
 
 ## Persistent software profiles (0.3 alpha)
 
@@ -201,7 +197,8 @@ between these checks can be detected after the next write rather than before
 it. Do not use other clients or front-panel controls during apply. The prior
 strict behavior remains default. The five-field simulated regression used 483
 requests in strict mode and 278 in fast mode (apply operation only, not preview).
-Actual hardware elapsed time has not been measured for the new mode.
+The live fast-mode shrink-profile runs took 25.289 and 19.617 seconds including
+the CLI and confirmation.
 
 ## Experimental batch restoration (0.3.2 alpha)
 
@@ -238,8 +235,70 @@ No timing-definition or native-preset writes occur.
 The result includes `elapsed_seconds` for the apply operation after approval
 (including preflight, backup and final verification, excluding the CLI preview
 and human confirmation delay). A five-field simulated comparison was 483 exchanges
-strict, 278 fast and 95 batch, excluding preview. Actual batch elapsed time and
-unsolicited-frame behavior are yet to be measured on the physical device.
+strict, 278 fast and 95 batch, excluding preview. The owner reported that a
+three-field batch restore took approximately 5.75 seconds on the target device.
+
+## Automatic Ethernet recovery
+
+Use `ReconnectingCorio2` in long-running Ethernet applications. Construction
+starts a background worker. The single-session `Corio2.tcp()` and CLI continue
+to surface connection errors directly.
+
+The worker reports `CONNECTING`, `SYNCHRONIZING`, `READY`, `BACKOFF`, or
+`CLOSED`. Before each `READY` generation it reads fresh identity and context,
+plus geometry for a supported profile context. The snapshot is read-only and
+describes state at synchronization time. `geometry` is `None` in other modes.
+Use observations and explicit reads for changes after synchronization.
+
+On an idle session the worker checks for a firmware reply. Defaults are a
+10-second heartbeat interval, a 3-second connection/request timeout and 250 ms
+between commands. The probe uses the ordinary serialized request path and
+skips busy sessions. After connection or synchronization failure, attempts back off
+exponentially from 0.5 seconds to a 30-second cap. Successful synchronization
+resets the delay. `status.detail` and the monotonic `status.retry_at` describe
+a scheduled retry when available.
+
+### Integrating with RackIO
+
+Keep one connection supervisor per device and pass the endpoint from RackIO
+configuration. On a UI timer, read `connection.status` and poll
+`connection.drain_updates()`. The drain returns `(generation, observations,
+dropped_count)` for the ready session. Mark displayed values stale while the
+state is unavailable and install the snapshot on a new generation. Use updates
+that match the displayed generation. If some observations were dropped, refresh
+the affected display with explicit reads.
+
+Capture the displayed generation when the user requests an operation. With
+asyncio, use `asyncio.to_thread` for commands and shutdown.
+
+```python
+import asyncio
+
+from pycorio2 import ReconnectingCorio2
+
+connection = ReconnectingCorio2("192.0.2.10")
+
+async def read_shift(displayed_generation: int) -> int:
+    return await asyncio.to_thread(
+        connection.run,
+        lambda client: client.read("horizontal_shift"),
+        generation=displayed_generation,
+    )
+
+async def stop() -> None:
+    await asyncio.to_thread(connection.close)
+```
+
+Use the supplied single-session client only inside the callback. A queued
+operation for a retired generation fails with `ConnectionLost`. Discard late
+results if the displayed generation has changed. Cancelling an asyncio task
+waiting for a worker does not cancel commands already running on that worker.
+
+Recovery only opens a fresh session and reads state. An interrupted write
+surfaces its existing error, such as `WriteUncertain`; an interrupted profile
+apply can return `status="uncertain"` and a backup ID. Inspect the new live
+state and request fresh approval before any further write. Recovery never
+replays a command, resumes a profile apply, or applies a backup.
 
 ## Test
 
@@ -255,4 +314,6 @@ See [CHANGELOG.md](CHANGELOG.md) for the live baseline and incremental changes.
 
 ## License and publishing
 
-License selection is pending the repository owner's approval. This alpha source is provided for development/review; it has not been published to GitHub or PyPI. No manufacturer software or manual is redistributed.
+See the [MIT license](LICENSE). Run `python -m build` to prepare a source
+distribution and wheel locally. The GitHub workflow builds and tests the
+package. PyPI publication requires the repository owner's explicit approval.
