@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0a2 — Getting started with retro games
+
+- The README now starts with installing from PyPI, checking the scaler over
+  Ethernet, and finding the instructions for saving picture profiles.
+- Maintainer publishing instructions are in a separate guide. The GitHub
+  Actions workflow builds from a selected tag and publishes on manual request.
+- Read-only Ethernet recovery was verified on a C2-6104A running firmware 570
+  during the 0.4.0a1 validation. The client recovered after a missed heartbeat
+  and read a fresh snapshot. The run sent 68 reads and zero writes.
+  [Hardware validation](https://github.com/zeroinfinity2/pycorio2/pull/1)
+
 ## 0.4.0a1 — Ethernet recovery
 
 - Adds an opt-in Ethernet supervisor with capped exponential backoff, idle
