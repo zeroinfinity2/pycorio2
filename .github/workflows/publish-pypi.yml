@@ -1,0 +1,59 @@
+name: Publish pycorio2 0.4.0a1 to PyPI
+
+on:
+  push:
+    branches: [release/pypi-v0.4.0a1]
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: refs/tags/v0.4.0a1
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.15.2"
+      - name: Build and check the tagged distributions
+        run: |
+          test "$(git rev-parse HEAD)" = f06d36298e4182594b88960c48e9a27a79252bf7
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+          python -m pip install build==1.6.1 twine==7.0.0
+          python -m build
+          python -m twine check --strict dist/pycorio2-0.4.0a1-py3-none-any.whl dist/pycorio2-0.4.0a1.tar.gz
+          sha256sum dist/pycorio2-0.4.0a1-py3-none-any.whl dist/pycorio2-0.4.0a1.tar.gz
+      - name: Test the installed wheel
+        run: |
+          python -m pip install --no-index --no-deps dist/pycorio2-0.4.0a1-py3-none-any.whl
+          python -m unittest discover -s tests
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: pycorio2-0.4.0a1
+          path: |
+            dist/pycorio2-0.4.0a1-py3-none-any.whl
+            dist/pycorio2-0.4.0a1.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi-v0.4.0a1
+      url: https://pypi.org/project/pycorio2/0.4.0a1/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: pycorio2-0.4.0a1
+          path: dist
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
