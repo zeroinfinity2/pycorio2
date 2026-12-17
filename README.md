@@ -1,36 +1,50 @@
 # pycorio2
 
-An independent Python library for legacy tvONE CORIO2 scalers and video processors. Built with RackIO's C2-6104A workflow in mind, but without a RackIO dependency.
+pycorio2 helps you set up a tvONE CORIO2 scaler for retro gaming. Connect
+over Ethernet to check your scaler, save picture size and position in
+profiles, and restore those settings when you return to the same setup.
 
-**Development version 0.4.0a1** targets the C2-6104A with product ID 118,
-board ID 94 and firmware 570. The tagged 0.3.2a1 baseline has live Ethernet
-coverage for front-panel observations, geometry, source aspect and same-context
-profile restoration. Automatic Ethernet recovery in 0.4.0a1 has loopback
-coverage. See the [changelog](CHANGELOG.md) for the hardware evidence.
+The current prerelease is tested on a **tvONE C2-6104A with firmware 570**.
+Use it from a terminal or through the Python API. [Hardware validation](https://github.com/zeroinfinity2/pycorio2/blob/main/docs/VALIDATION.md)
 
-## Install for development
+## Install the prerelease
 
-Python 3.10 or later. Ethernet is the primary supported transport and has no runtime dependencies.
+Install Python 3.10 or later, then run this in a terminal.
 
 ```bash
-python -m pip install -e .
-python -m pip install -e ".[serial]"  # optional RS-232
+python -m pip install --pre pycorio2
 ```
 
 ## Read-only first use
 
-Stop other software controlling the device before connecting: use one client per device. CORIO2 is bidirectional but Ethernet and serial must not be used simultaneously. Substitute your actual device IP or serial port. Default Ethernet port: 10001. Default RS-232 configuration: 57600 baud, 8N1; use a proper RS-232 interface and cable, not a TTL UART.
+Connect your scaler to your network and close other apps that are controlling
+it. Replace `192.0.2.10` with your scaler's IP address. This command reads
+the device IDs and firmware version.
 
 ```bash
-pycorio2 --host 192.0.2.10 identity
+python -m pycorio2 --host 192.0.2.10 identity
+```
+
+Once that works, you can [save a picture profile](#persistent-software-profiles-03-alpha).
+
+### More read-only options
+
+The default Ethernet port is 10001. Use the commands below to check
+diagnostics, read the horizontal position, watch for changes, or print the
+current profile.
+
+```bash
 pycorio2 --host 192.0.2.10 diagnostics
 pycorio2 --host 192.0.2.10 read horizontal_shift
 pycorio2 --host 192.0.2.10 watch --seconds 30
 pycorio2 --host 192.0.2.10 capture "Stardew Valley"
-pycorio2 --serial COM3 identity
 ```
 
-192.0.2.10 is a documentation placeholder, not your scaler's IP.
+For an RS-232 bench setup, install the `serial` extra with
+`python -m pip install --pre "pycorio2[serial]"` and run
+`pycorio2 --serial COM3 identity` with your port. The defaults are 57600 baud
+and 8N1. Use an interface and cable rated for RS-232 voltage levels, and
+close the Ethernet connection before connecting over serial.
 
 The original capture command prints a JSON document on success. The new profile-capture command persists the same versioned data, and profile-apply supports guarded restoration (below). No automatic rollback. Capture may take around 15–20 seconds at the conservative initial command pacing. Keep the input signal and front-panel controls unchanged during capture. It is a best-effort geometry snapshot, not a full device backup: resolution IDs are local database entries, not verified timing definitions. It currently supports only Window A, output 1, enabled RGB/DVI with output type 1 and Advanced aspect mode. Unsupported or unstable captures fail without producing a partial profile.
 
@@ -96,7 +110,7 @@ side effects; no automatic retry or rollback. If interrupted, inspect the unit a
 documented original values manually as appropriate. Allow roughly 2–3 minutes excluding prompts.
 A successful readback and restoration don't establish visual effect unless the operator saw it.
 Later bench tests confirmed shrink-enable transitions and H/V shrink changes
-with shrink enabled. See the [changelog](CHANGELOG.md).
+with shrink enabled. [Changelog](https://github.com/zeroinfinity2/pycorio2/blob/main/CHANGELOG.md)
 
 ## Persistent software profiles (0.3 alpha)
 
@@ -302,34 +316,20 @@ replays a command, resumes a profile apply, or applies a backup.
 
 ## Test
 
+For development, install from a source checkout first.
+
 ```bash
+python -m pip install -e .
 python -m unittest discover -s tests -v
 ```
 
-Install editable first, or set Python's import path to `src`. The suite uses standard-library unittest, recorded/sanitized wire frames, and a loopback fake TCP peer; it requires no scaler or external network.
+You can also set Python's import path to `src`. The suite uses Python's
+`unittest`, sanitized protocol frames, and a simulator running on your
+computer. It runs offline without a scaler.
 
-See [protocol and validation notes](docs/VALIDATION.md) and [development handoff](docs/NEXT_STEPS.md).
+More development details are in the [validation notes](https://github.com/zeroinfinity2/pycorio2/blob/main/docs/VALIDATION.md), [development handoff](https://github.com/zeroinfinity2/pycorio2/blob/main/docs/NEXT_STEPS.md), and [changelog](https://github.com/zeroinfinity2/pycorio2/blob/main/CHANGELOG.md).
 
-See [CHANGELOG.md](CHANGELOG.md) for the live baseline and incremental changes.
+## License
 
-## License and publishing
-
-See the [MIT license](LICENSE). Run `python -m build` to prepare a source
-distribution and wheel locally.
-
-PyPI publication requires the repository owner's explicit approval. In
-GitHub Actions, run **Publish tagged release to PyPI** from `main` and enter
-the tag, such as `v0.4.0a1`. The tag must point to a commit on `main` and
-match the version in that commit's `pyproject.toml`.
-
-The default run builds, checks, and tests the tagged package and saves the
-wheel and source distribution for review. Select **Upload to production
-PyPI** when starting an approved publish run. To retry a partial upload,
-rerun the failed publish job so it can reuse the original build. The job
-checks the hashes of files already on PyPI before sending the remaining files.
-
-Before the first publish with this workflow, create the GitHub Actions
-environment `pypi` and restrict deployments to the `main` branch. In the
-`pycorio2` project on PyPI, add a GitHub Trusted Publisher with owner
-`zeroinfinity2`, repository `pycorio2`, workflow filename
-`publish-pypi.yml`, and environment `pypi`. [PyPI Trusted Publishing setup](https://docs.pypi.org/trusted-publishers/adding-a-publisher/)
+pycorio2 is available under the [MIT license](https://github.com/zeroinfinity2/pycorio2/blob/main/LICENSE).
+Maintainers can find release instructions in the [publishing guide](https://github.com/zeroinfinity2/pycorio2/blob/main/docs/PUBLISHING.md).
