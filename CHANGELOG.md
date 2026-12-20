@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0a3 — RackIO CORIO driver
+
+- Add RackIO's CORIO driver as `pycorio2.driver`, with a polling client, typed
+  register definitions, an offline simulator, profile planning and recovery,
+  and resolution database export. The `pycorio2-driver` CLI exposes these
+  features and reads the same profile and resolution export formats as RackIO.
+- Treat competing write and readback reports as uncertain, isolate timed-out
+  addresses until reconnect, and reject stale profile plans before writing.
+- Resolve queued operations at shutdown and require a readable count for a
+  full resolution export.
+
 ## 0.4.0a2 — Getting started with retro games
 
 - The README now starts with installing from PyPI, checking the scaler over
