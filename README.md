@@ -254,6 +254,10 @@ three-field batch restore took approximately 5.75 seconds on the target device.
 
 ## Automatic Ethernet recovery
 
+For the polling driver used by RackIO, including its simulator, wider register
+coverage, profile planning and resolution export, see the
+[CORIO2 driver guide](docs/CORIO-DRIVER.md).
+
 Use `ReconnectingCorio2` in long-running Ethernet applications. Construction
 starts a background worker. The single-session `Corio2.tcp()` and CLI continue
 to surface connection errors directly.

@@ -27,6 +27,7 @@ Issues = "https://github.com/zeroinfinity2/pycorio2/issues"
 
 [project.scripts]
 pycorio2 = "pycorio2.cli:main"
+pycorio2-driver = "pycorio2.driver.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
