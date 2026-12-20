@@ -110,21 +110,26 @@ class ReadTests(unittest.TestCase):
 
     def test_late_reply_never_satisfies_a_later_request(self):
         session, transport, device, clock, events = build()
-        transport.faults.delay_next = 1.5
+        transport.faults.delay_next = session.timeout + session.quiet + 0.4
         first = session.read("h_shift")
         self.assertIs(first.status, ReadStatus.NO_REPLY)
         device.set("h_shift", 80)  # The late reply still says 72.
         second = session.read("h_shift")
-        # The quiet period consumed the late reply as an update before the second request.
-        self.assertEqual(second.value, 80)
-        self.assertEqual([event.value for event in events if isinstance(event, DeviceUpdate)], [72])
+        self.assertIs(second.status, ReadStatus.NO_REPLY)
+        self.assertEqual(len(device.received), 1)
+        session.pump(session.quiet + 1)
+        self.assertEqual([event for event in events if isinstance(event, DeviceUpdate)], [])
+        self.assertIs(session.cache.get(device.address("h_shift")).status, FieldStatus.NO_REPLY)
+        session.close()
+        session.open()
+        self.assertEqual(session.read("h_shift").value, 80)
 
-    def test_late_reply_for_another_function_is_an_update(self):
+    def test_late_reply_is_discarded_while_other_addresses_remain_available(self):
         session, transport, _, _, _ = build()
         transport.faults.delay_next = 1.2
         self.assertIs(session.read("h_shift").status, ReadStatus.NO_REPLY)
         self.assertEqual(session.read("v_shift").value, 0)
-        self.assertEqual(session.cache.get(REGISTRY.get("h_shift").address()).origin, Origin.UNSOLICITED)
+        self.assertIs(session.cache.get(REGISTRY.get("h_shift").address()).status, FieldStatus.NO_REPLY)
 
     def test_stray_refusal_is_reported_not_applied(self):
         session, transport, _, _, events = build()
@@ -186,7 +191,9 @@ class WriteTests(unittest.TestCase):
         transport.faults.drop_replies = 1
         result = session.write("h_shift", 82)
         self.assertIs(result.outcome, Outcome.UNKNOWN)
-        self.assertEqual(result.readback, 82)  # Read after the quiet period, for information only.
+        self.assertIsNone(result.readback)
+        self.assertIs(session.write("h_shift", 83).outcome, Outcome.NOT_SENT)
+        self.assertEqual(len(device.received), 1)
         self.assertEqual(len(writes(device)), 1)
 
     def test_connection_lost_during_a_write(self):
@@ -199,15 +206,35 @@ class WriteTests(unittest.TestCase):
         self.assertEqual(len(writes(device)), 1)
 
     def test_unsolicited_value_ahead_of_the_reply(self):
-        # A front-panel report for the same setting arrives before the real reply. The
-        # readback decides: the device ended up holding the requested value.
+        # A front-panel report resembles a reply, so multiple replies make the write uncertain.
         session, transport, device, _, _ = build()
         address = device.address("h_shift")
         transport.faults.unsolicited_before_reply = [(address, 90)]
         result = session.write("h_shift", 82)
-        self.assertIs(result.outcome, Outcome.CONFIRMED)
+        self.assertIs(result.outcome, Outcome.UNKNOWN)
+        self.assertTrue(result.contended)
         self.assertEqual(result.reply, 90)
         self.assertEqual(result.readback, 82)
+
+    def test_update_after_readback_in_same_batch_wins(self):
+        session, _, device, _, _ = build()
+        address = device.address("h_shift")
+        handle = device.handle
+
+        def change_with_readback(packet):
+            replies = handle(packet)
+            if packet.is_read and packet.address == address:
+                device.set("h_shift", 95)
+                return replies + [device.reply(address, 95)]
+            return replies
+
+        device.handle = change_with_readback
+        result = session.write("h_shift", 82)
+        self.assertIs(result.outcome, Outcome.UNKNOWN)
+        self.assertTrue(result.contended)
+        self.assertEqual(result.final, 95)
+        self.assertEqual(session.cache.get(address).value, 95)
+        self.assertEqual(len(writes(device)), 1)
 
     def test_contended_difference_is_unknown_not_clamped(self):
         session, transport, device, _, _ = build()

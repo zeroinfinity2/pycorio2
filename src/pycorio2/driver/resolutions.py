@@ -113,16 +113,25 @@ def read_database(session: Session, ids: Iterable[int] | None = None, *, registr
     reason = session.policy.refusal(selector)
     if reason is not None:
         raise NotPermitted(f"reading the resolution database changes the shared selector: {reason}")
+    total = count(session)
+    if ids is None:
+        if total is None:
+            message = "cannot read the resolution count; nothing was changed"
+            raise Interrupted(message, Export((), None, None, _now(), notes=message))
+        targets = list(range(1, total + 1))
+    else:
+        targets = list(ids)
+    for target in targets:
+        selector.check(target)
+    firmware = session.read("firmware_version")
+    if not targets:
+        return Export((), total, firmware.value if firmware.ok else None, _now())
     address = selector.address()
     original = session.read_address(address)
     if not original.ok:
         raise Interrupted("cannot read the current selector; nothing was changed",
-                          Export((), None, None, _now(), notes="selector unreadable"))
-    total = count(session)
-    targets = list(ids) if ids is not None else list(range(1, (total or 0) + 1))
-    for target in targets:
-        selector.check(target)
-    firmware = session.read("firmware_version")
+                          Export((), total, firmware.value if firmware.ok else None, _now(),
+                                 notes="selector unreadable"))
     entries: list[Entry] = []
     missing: list[int] = []
     failure = ""

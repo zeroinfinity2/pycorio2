@@ -2,6 +2,7 @@ import logging
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 from pycorio2.driver import protocol
 from pycorio2.driver.client import Connection, CorioClient, Superseded, WatchItem
@@ -51,6 +52,56 @@ class ClientTests(unittest.TestCase):
     def setUp(self):
         logging.disable(logging.CRITICAL)
         self.addCleanup(logging.disable, logging.NOTSET)
+
+    def test_close_resolves_a_concurrent_submission(self):
+        client = CorioClient(lambda: None)
+        client._set(connection=Connection.ONLINE)
+        enqueue_started = threading.Event()
+        release_enqueue = threading.Event()
+        close_started = threading.Event()
+        closed = threading.Event()
+        futures = []
+        original_put = client._queue.put_nowait
+
+        def paused_put(operation):
+            enqueue_started.set()
+            release_enqueue.wait(5)
+            original_put(operation)
+
+        def close():
+            close_started.set()
+            client.close()
+            closed.set()
+
+        submitter = threading.Thread(target=lambda: futures.append(client.read("h_shift")))
+        closer = threading.Thread(target=close)
+        with patch.object(client._queue, "put_nowait", side_effect=paused_put):
+            submitter.start()
+            try:
+                self.assertTrue(enqueue_started.wait(5))
+                closer.start()
+                self.assertTrue(close_started.wait(5))
+                closed.wait(0.2)
+            finally:
+                release_enqueue.set()
+                submitter.join(5)
+                if closer.ident is not None:
+                    closer.join(5)
+        self.assertTrue(closed.is_set())
+        self.assertEqual(futures[0].result(timeout=1).status, ReadStatus.NOT_SENT)
+        self.assertEqual(client.snapshot().queued, 0)
+
+    def test_polling_recovers_a_responsive_register_without_retrying_silent_ones(self):
+        bench = self.bench(watch=(WatchItem("h_shift"), WatchItem("fan_speed")))
+        bench.client.start()
+        self.assertTrue(bench.online())
+        shift = bench.device.address("h_shift")
+        fan = bench.device.address("fan_speed")
+        self.assertTrue(wait_for(lambda: sum(packet.address == shift for packet in bench.device.received) >= 3))
+        self.assertEqual(sum(packet.address == fan for packet in bench.device.received), 1)
+        bench.transport.faults.drop_replies = 1
+        self.assertTrue(bench.online(generation=2))
+        self.assertEqual(bench.client.snapshot().value("h_shift"), 72)
 
     def bench(self, **options):
         bench = Bench(**options)

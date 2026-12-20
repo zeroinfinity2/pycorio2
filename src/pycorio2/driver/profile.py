@@ -456,13 +456,24 @@ def apply(session: Session, prepared: Plan, *, registry: Registry = REGISTRY,
                                       f"{result.value if result.ok else result.status.value}, "
                                       f"expected {check.setting.value}")
 
-    # Recovery snapshot of everything the plan may change, read fresh before any write.
+    for setting in prepared.unchanged:
+        result = session.read_address(setting.address(registry))
+        if not result.ok or result.value != setting.value:
+            return ApplyReport(name, Outcome.NOT_SENT, tuple(pending),
+                               detail=f"{setting.key} no longer matches the plan; make a fresh plan")
+
+    # Check every planned change while reading the recovery snapshot, before writing anything.
     recovery = []
-    for step in prepared.steps:
+    for index, step in enumerate(prepared.steps):
         result = session.read_address(step.setting.address(registry))
         if not result.ok:
             return ApplyReport(name, Outcome.NOT_SENT, tuple(pending),
                                detail=f"cannot read {step.setting.key} for the recovery snapshot")
+        if step.current is not None and result.value not in (step.current, step.setting.value):
+            pending[index] = StepReport(step.setting, StepStatus.CHANGED, result.value, result.value,
+                                        f"was {step.current} when planned, now {result.value}")
+            return ApplyReport(name, Outcome.NOT_SENT, tuple(pending),
+                               detail=f"{step.setting.key} changed since the plan was made")
         recovery.append(Setting(step.setting.key, result.value, step.setting.window, step.setting.output,
                                 step.setting.source))
     snapshot = Profile(f"Recovery before {name}"[:80], tuple(recovery), created=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
@@ -477,16 +488,11 @@ def apply(session: Session, prepared: Plan, *, registry: Registry = REGISTRY,
     reports: list[StepReport] = []
     outcome = Outcome.CONFIRMED
     detail = ""
-    for index, (step, before) in enumerate(zip(prepared.steps, recovery)):
+    for step, before in zip(prepared.steps, recovery):
         setting = step.setting
         if before.value == setting.value:
             reports.append(StepReport(setting, StepStatus.ALREADY, before.value, before.value))
             continue
-        if step.current is not None and before.value != step.current:
-            reports.append(StepReport(setting, StepStatus.CHANGED, before.value, before.value,
-                                      f"was {step.current} when planned, now {before.value}"))
-            outcome, detail = Outcome.NOT_SENT, f"{setting.key} changed since the plan was made"
-            break
         try:
             result = session.write(setting.key, setting.value, **_options(setting))
         except (NotPermitted, ValidationError) as error:

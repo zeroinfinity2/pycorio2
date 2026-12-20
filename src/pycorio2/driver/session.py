@@ -7,10 +7,10 @@ therefore:
 
 - sends one request and waits for the first packet with the same address;
 - treats every other packet as an unsolicited update and records it as reported state;
-- reads a written setting back before deciding the outcome, and reports a differing
-  value as clamped only when nothing else was changing that setting;
-- after a timeout, waits for the line to go quiet before the next request, so a
-  late reply is consumed as an update instead of answering a later request;
+- reads a written setting back before deciding the outcome, and reports
+  observed contention as uncertain;
+- after a timeout, waits for the line to go quiet before the next request and
+  leaves that address unavailable until a fresh connection;
 - never repeats a request on its own, and never resends a write.
 
 A session is not thread-safe. The threaded client gives it a single owner.
@@ -38,9 +38,7 @@ log = logging.getLogger(__name__)
 
 # The manual expects a reply within about 30 ms and calls 1 s without one a fault.
 DEFAULT_TIMEOUT = 1.0
-# After a timeout, the line must stay this quiet before the next request, so a reply
-# up to timeout + quiet late is taken as an update. A reply later than that could
-# still be mistaken for the next reply to the same address; see the driver plan.
+# After a timeout, wait this long without input before querying another address.
 DEFAULT_QUIET = 1.0
 # A setting reported unsolicited this recently is being changed by someone else.
 CONTENTION_WINDOW = 2.0
@@ -181,6 +179,7 @@ class Session:
         self.last_received: float | None = None
         self._open = False
         self._resync = False
+        self._timed_out: set[Address] = set()
         self._recent: dict[Address, float] = {}
         # Unsolicited updates per address, so callers can detect concurrent changes.
         self.unsolicited: Counter[Address] = Counter()
@@ -196,6 +195,9 @@ class Session:
         self.parser.reset()
         self._open = True
         self._resync = False
+        self._timed_out.clear()
+        self._recent.clear()
+        self.unsolicited.clear()
         self.consecutive_no_reply = 0
         self.cache.begin(self.generation)
 
@@ -247,6 +249,8 @@ class Session:
         return packets
 
     def _apply_unsolicited(self, packet: Packet) -> None:
+        if packet.address in self._timed_out:
+            return
         if packet.is_reply:
             state = self.cache.report(packet.address, packet.payload, Origin.UNSOLICITED, self.generation)
             self._recent[packet.address] = self.clock()
@@ -274,7 +278,7 @@ class Session:
                 handled += 1
 
     def _settle(self) -> None:
-        """After a timeout, wait for quiet so a late reply is taken as an update."""
+        """Give the device quiet time after a timeout before sending again."""
         if not self._resync:
             return
         quiet_until = self.clock() + self.quiet
@@ -287,8 +291,8 @@ class Session:
                 quiet_until = self.clock() + self.quiet
         self._resync = False
 
-    def _exchange(self, request: Packet) -> Packet | None:
-        """Send a request and return the first packet with its address, or None on timeout."""
+    def _exchange(self, request: Packet, origin: Origin) -> Packet | None:
+        """Record the matched reply before processing later packets in the same batch."""
         self._settle()
         try:
             self.transport.send(request.encode())
@@ -300,10 +304,18 @@ class Session:
             remaining = deadline - self.clock()
             if remaining <= 0:
                 self._resync = True
+                self._timed_out.add(request.address)
                 self.consecutive_no_reply += 1
                 return None
             for index, packet in enumerate(packets := self._receive(min(remaining, RECV_SLICE))):
                 if packet.address == request.address and not packet.is_read:
+                    if packet.is_reply:
+                        self.cache.report(packet.address, packet.payload, origin, self.generation)
+                        if origin is Origin.REPLY:
+                            self.capabilities[packet.address] = Capability.SUPPORTED
+                    elif origin is Origin.REPLY:
+                        self.cache.mark(packet.address, FieldStatus.UNSUPPORTED, self.generation)
+                        self.capabilities[packet.address] = Capability.REJECTED
                     for later in packets[index + 1:]:
                         self._apply_unsolicited(later)
                     self.consecutive_no_reply = 0
@@ -331,7 +343,10 @@ class Session:
         key = definition.key if definition is not None else None
         if not self._open:
             return ReadResult(key, address, ReadStatus.NOT_SENT, generation=self.generation, detail="not connected")
-        reply = self._exchange(protocol.read_request(address))
+        if address in self._timed_out:
+            return ReadResult(key, address, ReadStatus.NO_REPLY, generation=self.generation,
+                              detail="an earlier request timed out; a fresh connection is required")
+        reply = self._exchange(protocol.read_request(address), Origin.REPLY)
         if reply is None:
             self.cache.mark(address, FieldStatus.NO_REPLY, self.generation)
             self.capabilities.setdefault(address, Capability.NO_REPLY)
@@ -340,13 +355,10 @@ class Session:
             return ReadResult(key, address, ReadStatus.NO_REPLY, generation=self.generation,
                               detail=f"no reply within {self.timeout:g} s")
         if reply.is_refusal:
-            self.cache.mark(address, FieldStatus.UNSUPPORTED, self.generation)
-            self.capabilities[address] = Capability.REJECTED
             return ReadResult(key, address, ReadStatus.REJECTED, generation=self.generation,
                               detail="the device refused the request")
-        state = self.cache.report(address, reply.payload, Origin.REPLY, self.generation)
-        self.capabilities[address] = Capability.SUPPORTED
-        return ReadResult(key, address, ReadStatus.VALUE, state.raw, state.value, self.generation)
+        return ReadResult(key, address, ReadStatus.VALUE, reply.payload,
+                          reply.value(signed=definition is not None and definition.signed), self.generation)
 
     def write(self, key: str | FunctionDef, value: int, *, window: str | int = "A", output: int = 1,
               source: int | str | None = None) -> WriteResult:
@@ -366,47 +378,52 @@ class Session:
 
         if not self._open:
             return result(Outcome.NOT_SENT, "not connected")
+        if address in self._timed_out:
+            return result(Outcome.NOT_SENT, "an earlier request timed out; a fresh connection is required")
         recent = self._recent.get(address)
+        observed = self.unsolicited[address]
         contended = recent is not None and self.clock() - recent < CONTENTION_WINDOW
         try:
-            reply = self._exchange(request)
+            reply = self._exchange(request, Origin.WRITE_REPLY)
         except NotConnected:
             return result(Outcome.NOT_SENT, "not connected")
         except ConnectionLost as error:
             return result(Outcome.UNKNOWN, f"connection lost during the write: {error}", contended=contended)
         if reply is None:
-            # Never resend. Let a late reply arrive, then read the setting to learn its state.
-            readback = self._verify(address)
-            return result(Outcome.UNKNOWN, "no reply to the write", readback=readback, contended=contended)
+            self.cache.mark(address, FieldStatus.NO_REPLY, self.generation)
+            return result(Outcome.UNKNOWN, "no reply to the write", contended=contended)
         if reply.is_refusal:
             return result(Outcome.REJECTED, "the device refused the write", contended=contended)
         if not definition.readable:
             # A trigger has nothing to read back; its reply is all there is.
-            self.cache.report(address, reply.payload, Origin.WRITE_REPLY, self.generation)
+            if contended or self.unsolicited[address] != observed:
+                return result(Outcome.UNKNOWN, "competing reports during the write",
+                              reply=reply.payload, contended=True)
             return result(Outcome.ACKNOWLEDGED, "trigger accepted; read the affected settings to verify",
-                          reply=reply.payload, contended=contended)
-        replied = self.cache.report(address, reply.payload, Origin.WRITE_REPLY, self.generation).value
-        readback = self._verify(address)
-        # Another packet for this setting arrived during the transaction: someone else is changing it.
-        contended = contended or self._recent.get(address) != recent
+                          reply=reply.payload)
+        replied = reply.value(signed=definition.signed)
+        readback = self._verify(address, signed=definition.signed)
+        contended = contended or self.unsolicited[address] != observed
         if readback is None:
             return result(Outcome.UNKNOWN, "the readback failed", reply=replied, contended=contended)
+        if contended or replied != readback:
+            return result(Outcome.UNKNOWN, "competing reports during the write or readback", reply=replied,
+                          readback=self.cache.get(address).value, contended=True)
         if readback == value:
-            return result(Outcome.CONFIRMED, "" if replied == value else "reply differed; readback matches",
-                          reply=replied, readback=readback, contended=contended)
-        if replied == readback and replied != value and not contended:
-            return result(Outcome.CLAMPED, f"the device holds {readback}", reply=replied, readback=readback)
-        return result(Outcome.UNKNOWN, "the setting changed during the write", reply=replied, readback=readback,
-                      contended=contended)
+            return result(Outcome.CONFIRMED, reply=replied, readback=readback)
+        return result(Outcome.CLAMPED, f"the device holds {readback}", reply=replied, readback=readback)
 
-    def _verify(self, address: Address) -> int | None:
+    def _verify(self, address: Address, *, signed: bool) -> int | None:
         try:
-            reply = self._exchange(protocol.read_request(address))
+            reply = self._exchange(protocol.read_request(address), Origin.READBACK)
         except (ConnectionLost, NotConnected):
             return None
-        if reply is None or reply.is_refusal:
+        if reply is None:
+            self.cache.mark(address, FieldStatus.NO_REPLY, self.generation)
             return None
-        return self.cache.report(address, reply.payload, Origin.READBACK, self.generation).value
+        if reply.is_refusal:
+            return None
+        return reply.value(signed=signed)
 
 
 def open_tcp(host: str, port: int = 10001, *, connect_timeout: float = 5.0, **options) -> Session:

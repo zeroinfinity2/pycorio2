@@ -42,6 +42,13 @@ client and handle their futures off the UI thread. Queued commands belong to
 the session they were submitted on. An interrupted write can return an unknown
 outcome, and the worker never replays it.
 
+The protocol has no request IDs. After a timeout, that register stays
+unavailable until a fresh connection so a late reply cannot satisfy another
+request. Polling reconnects if a previously responsive register times out.
+Registers that do not answer on a new connection are skipped for that session.
+When a write and a front-panel update overlap, an observed competing report
+makes the outcome uncertain.
+
 ## Writes and files
 
 Writes default to disabled. CLI writes need `--enable-writes` and explicit
@@ -51,13 +58,16 @@ settings are blocked. The register reference records which operations have
 hardware evidence. RackIO's adapter uses that evidence to gate its live
 controls.
 
-Use `profile plan FILE` to see the changes before applying. The CLI saves a
-recovery file before it sends the first write and stops on an unexpected
-result. It never applies the recovery file automatically. Driver profile and
+Use `profile plan FILE` to see the changes before applying. Apply checks the
+plan against fresh readback before it sends any writes. The CLI saves a
+recovery file before the first write and stops on an unexpected result. It
+never applies the recovery file automatically. Driver profile and
 resolution files retain RackIO's format identifiers. The original
 `pycorio2 profile-*` commands use their own profile format.
 
 `resolutions export --out FILE --allow-selector` requires confirmation because
 it moves the shared timing selector. Timing data is read only. The driver
 tries to restore the original selector and stops if it observes another
-operator changing it. Use `resolutions diff BEFORE AFTER` to compare exports.
+operator changing it. A full export needs a readable entry count. With
+`--ids`, the export can proceed using the specified entries. Use
+`resolutions diff BEFORE AFTER` to compare exports.

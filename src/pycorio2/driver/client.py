@@ -38,7 +38,6 @@ log = logging.getLogger(__name__)
 
 POLL_GAP = 0.05
 LIVENESS_KEY = "firmware_version"
-NO_REPLY_BACKOFF_MAX = 600.0
 
 
 class Connection(str, Enum):
@@ -185,7 +184,6 @@ class CorioClient:
         self._session: Session | None = None
         self._thread: threading.Thread | None = None
         self._due: dict[tuple, float] = {}
-        self._backoff: dict[tuple, float] = {}
 
     # Public ------------------------------------------------------------------
 
@@ -194,17 +192,20 @@ class CorioClient:
         return self._policy
 
     def start(self) -> None:
-        if self._thread is not None:
-            return
-        self._set(connection=Connection.CONNECTING)
-        self._thread = threading.Thread(target=self._run, name=f"pycorio2-{self._name}", daemon=True)
-        self._thread.start()
+        with self._lock:
+            if self._thread is not None or self._stop.is_set():
+                return
+            self._connection = Connection.CONNECTING
+            self._thread = threading.Thread(target=self._run, name=f"pycorio2-{self._name}", daemon=True)
+            self._thread.start()
 
     def close(self, timeout: float = 5.0) -> None:
-        self._stop.set()
+        with self._lock:
+            self._stop.set()
+            thread = self._thread
         self._wake.set()
-        if self._thread is not None:
-            self._thread.join(timeout)
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout)
         self._fail_queue("client closed")
         self._set(connection=Connection.STOPPED)
 
@@ -229,16 +230,20 @@ class CorioClient:
                 raise Superseded(reason)
         with self._lock:
             generation = self._generation if self._connection is Connection.ONLINE else None
-        operation = _Operation(label, run, generation, future, not_sent)
-        if self._stop.is_set() or generation is None:
-            self._resolve_not_sent(operation, "not connected" if not self._stop.is_set() else "client closed")
-            return future
-        try:
-            self._queue.put_nowait(operation)
-        except queue.Full:
-            self._resolve_not_sent(operation, "the CORIO queue is full")
-            return future
-        self._wake.set()
+            operation = _Operation(label, run, generation, future, not_sent)
+            if self._stop.is_set():
+                reason = "client closed"
+            elif generation is None:
+                reason = "not connected"
+            else:
+                try:
+                    self._queue.put_nowait(operation)
+                except queue.Full:
+                    reason = "the CORIO queue is full"
+                else:
+                    self._wake.set()
+                    return future
+        self._resolve_not_sent(operation, reason)
         return future
 
     def read(self, key: str, **address) -> Future:
@@ -289,7 +294,7 @@ class CorioClient:
         return None if interval is None else interval * 3 + self._timeout * 4
 
     def _resolve_not_sent(self, operation: _Operation, reason: str) -> None:
-        if operation.future.done():
+        if not operation.future.set_running_or_notify_cancel():
             return
         try:
             operation.future.set_result(operation.not_sent(reason))
@@ -326,7 +331,6 @@ class CorioClient:
         self._set(connection=Connection.SYNCHRONIZING, synchronized=False)
         now = self._clock()
         self._due.clear()
-        self._backoff.clear()
         for item in self._watch:
             if self._stop.is_set():
                 return
@@ -340,7 +344,7 @@ class CorioClient:
             result = session.read_address(address)
             self._capabilities[address] = session.capabilities.get(address, Capability.UNTESTED)
             interval = self._interval(self._poll_class(item, definition))
-            if interval is not None and result.status is not ReadStatus.REJECTED:
+            if interval is not None and result.ok:
                 self._due[(item, address)] = now + interval
             self._liveness(session)
         self._set(connection=Connection.ONLINE, synchronized=True, synchronized_at=time.time(), detail="")
@@ -368,18 +372,16 @@ class CorioClient:
                 self._due[(item, resolved[1])] = now
             return True
         definition = resolved[0]
+        was_supported = session.capabilities.get(address) is Capability.SUPPORTED
         result = session.read_address(address)
         self._capabilities[address] = session.capabilities.get(address, Capability.UNTESTED)
         interval = self._interval(self._poll_class(item, definition)) or self._poll_interval
-        if result.status is ReadStatus.REJECTED:
-            del self._due[(item, address)]
-        elif result.status is ReadStatus.NO_REPLY:
-            backoff = min(self._backoff.get((item, address), interval) * 2, NO_REPLY_BACKOFF_MAX)
-            self._backoff[(item, address)] = backoff
-            self._due[(item, address)] = self._clock() + backoff
-        else:
-            self._backoff.pop((item, address), None)
+        if result.ok:
             self._due[(item, address)] = self._clock() + interval
+        else:
+            del self._due[(item, address)]
+            if result.status is ReadStatus.NO_REPLY and was_supported:
+                raise ConnectionLost(f"{definition.key} timed out after previously replying")
         self._liveness(session)
         return True
 
@@ -389,7 +391,12 @@ class CorioClient:
         if operation.generation != session.generation:
             self._resolve_not_sent(operation, "the connection changed before the request ran")
             return
-        if not operation.future.set_running_or_notify_cancel():
+        with self._lock:
+            stopped = self._stop.is_set()
+            running = not stopped and operation.future.set_running_or_notify_cancel()
+        if stopped:
+            self._resolve_not_sent(operation, "client closed")
+        if not running:
             return
         activity = Activity(operation.label, time.time())
         self._set(pending=activity)

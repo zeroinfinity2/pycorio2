@@ -230,10 +230,19 @@ class ApplyTests(unittest.TestCase):
         session, _, device, prepared = self.prepare()
         device.set("h_shift", 30)
         report = profiles.apply(session, prepared)
-        self.assertIs(report.outcome, Outcome.PARTIAL)
+        self.assertIs(report.outcome, Outcome.NOT_SENT)
         changed = next(step for step in report.steps if step.status is StepStatus.CHANGED)
         self.assertEqual(changed.setting.key, "h_shift")
         self.assertEqual(device.get("h_shift"), 30)
+        self.assertEqual(writes(device), [])
+
+    def test_a_previously_matching_setting_must_still_match_before_any_write(self):
+        session, _, device, prepared = self.prepare()
+        device.set("output_resolution", 3)
+        report = profiles.apply(session, prepared)
+        self.assertIs(report.outcome, Outcome.NOT_SENT)
+        self.assertIn("output_resolution", report.detail)
+        self.assertEqual(writes(device), [])
 
     def test_clamped_value_stops_the_run(self):
         session, _, device, prepared = self.prepare()
@@ -261,6 +270,19 @@ class ApplyTests(unittest.TestCase):
 
 
 class ResolutionTests(unittest.TestCase):
+    def test_unreadable_count_aborts_full_export_before_touching_selector(self):
+        session, transport, device = build(WritePolicy(enabled=True, allow_selectors=True))
+        transport.faults.drop_replies = 1
+        with self.assertRaisesRegex(resolutions.Interrupted, "cannot read the resolution count") as caught:
+            resolutions.read_database(session)
+        self.assertEqual(caught.exception.export.entries, ())
+        self.assertEqual(writes(device), [])
+
+        export = resolutions.read_database(session, [2])
+        self.assertEqual([entry.id for entry in export.entries], [2])
+        self.assertIsNone(export.count)
+        self.assertTrue(export.selector_restored)
+
     def test_reading_needs_the_selector_permission(self):
         session, transport, device = build(WritePolicy(enabled=True))
         with self.assertRaises(NotPermitted):
