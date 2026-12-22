@@ -446,6 +446,9 @@ def apply(session: Session, prepared: Plan, *, registry: Registry = REGISTRY,
         reason = session.policy.refusal(step.setting.definition(registry))
         if reason is not None:
             return ApplyReport(name, Outcome.NOT_SENT, tuple(pending), detail=reason)
+    refusal = session.identity_refusal() if prepared.steps else None
+    if refusal is not None:
+        return ApplyReport(name, Outcome.NOT_SENT, tuple(pending), detail=refusal)
 
     # Prerequisites, read fresh.
     for check in prepared.prerequisites:

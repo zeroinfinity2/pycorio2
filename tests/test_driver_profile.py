@@ -5,7 +5,7 @@ from pycorio2.driver import profile as profiles, resolutions
 from pycorio2.driver.errors import NotPermitted, ValidationError
 from pycorio2.driver.profile import Match, Profile, Setting, Severity, StepStatus
 from pycorio2.driver.registry import REGISTRY
-from pycorio2.driver.session import Outcome, Session, WritePolicy
+from pycorio2.driver.session import C2_6104A_IDENTITY, Outcome, Session, WritePolicy
 from pycorio2.driver.simulator import FakeClock, Faults, LoopbackTransport, SimulatedCorio
 from pycorio2.driver.state import FieldStatus
 
@@ -259,6 +259,16 @@ class ApplyTests(unittest.TestCase):
         report = profiles.apply(session, prepared)
         self.assertIs(report.outcome, Outcome.NOT_SENT)
         self.assertIn("prerequisite", report.detail)
+
+    def test_the_wrong_unit_is_refused_before_anything_is_kept_or_written(self):
+        session, _, device, prepared = self.prepare()
+        session.expected_identity = C2_6104A_IDENTITY
+        device.set("board_type", 1)
+        kept = []
+        report = profiles.apply(session, prepared, keep_recovery=kept.append)
+        self.assertIs(report.outcome, Outcome.NOT_SENT)
+        self.assertIn("board_type is 1", report.detail)
+        self.assertEqual((kept, writes(device)), ([], []))
 
     def test_blocked_plan_sends_nothing(self):
         session, _, device = build(PROFILE_WRITES)

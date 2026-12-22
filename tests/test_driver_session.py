@@ -5,7 +5,7 @@ from pycorio2.driver import protocol
 from pycorio2.driver.errors import NotPermitted, ParseFault, UnknownFunction, ValidationError
 from pycorio2.driver.protocol import Address, ParseIssue
 from pycorio2.driver.registry import REGISTRY, Registry, Validation
-from pycorio2.driver.session import (DeviceUpdate, Outcome, ReadStatus, Session, StrayRefusal, WritePolicy)
+from pycorio2.driver.session import (C2_6104A_IDENTITY, DeviceUpdate, Identity, Outcome, ReadStatus, Session, StrayRefusal, WritePolicy)
 from pycorio2.driver.simulator import FakeClock, Faults, LoopbackTransport, SimulatedCorio
 from pycorio2.driver.state import Capability, FieldStatus, Origin
 
@@ -211,6 +211,61 @@ class ReadTests(unittest.TestCase):
         self.assertIs(session.read("h_shift").status, ReadStatus.NOT_SENT)
         self.assertIs(session.write("h_shift", 80).outcome, Outcome.NOT_SENT)
         self.assertEqual(transport.sent, [])
+
+
+class IdentityTests(unittest.TestCase):
+    """The optional check that the unit is the expected one before anything is written."""
+
+    def session(self, expected=C2_6104A_IDENTITY, **options):
+        device = SimulatedCorio(**options)
+        transport = LoopbackTransport(device, clock=FakeClock())
+        session = Session(transport, clock=transport.clock, policy=ALL, expected_identity=expected)
+        session.open()
+        return session, transport, device
+
+    def test_the_expected_unit_is_read_once_per_connection_then_written(self):
+        session, _, device = self.session()
+        self.assertEqual(device.received, [])  # Reading alone needs no check.
+        self.assertIs(session.write("h_shift", 80).outcome, Outcome.CONFIRMED)
+        self.assertEqual([REGISTRY.for_address(packet.address).key for packet in device.received],
+                         ["product_type", "board_type", "firmware_version", "h_shift", "h_shift"])
+        session.write("h_shift", 72)
+        self.assertEqual(len(device.received), 7)
+        session.close()
+        session.open()
+        device.set("firmware_version", 571)
+        self.assertIs(session.write("h_shift", 80).outcome, Outcome.NOT_SENT)
+
+    def test_a_wrong_or_unread_identity_refuses_every_write_unsent(self):
+        for key in ("product_type", "board_type", "firmware_version"):
+            for fault in ("wrong", "silent"):
+                with self.subTest(key=key, fault=fault):
+                    session, _, device = self.session(silent=(key,) if fault == "silent" else ())
+                    if fault == "wrong":
+                        device.set(key, 1)
+                    for name, value in (("h_shift", 80), ("window_source", 0x10), ("preset_load", 1)):
+                        result = session.write(name, value)
+                        self.assertIs(result.outcome, Outcome.NOT_SENT)
+                        self.assertIn(key, result.detail)
+                    self.assertEqual(writes(device), [])
+
+    def test_losing_the_connection_during_the_check_is_not_sent(self):
+        session, transport, device = self.session()
+        transport.faults.disconnect_on_send = 1
+        self.assertIs(session.write("h_shift", 80).outcome, Outcome.NOT_SENT)
+        self.assertEqual(writes(device), [])
+
+    def test_only_the_given_values_are_checked_and_one_is_needed(self):
+        session, _, device = self.session(Identity(product_type=118))
+        device.set("firmware_version", 1)
+        self.assertIs(session.write("h_shift", 80).outcome, Outcome.CONFIRMED)
+        with self.assertRaises(ValueError):
+            Identity()
+
+    def test_without_an_expected_identity_nothing_is_checked(self):
+        session, _, device = self.session(None)
+        session.write("h_shift", 80)
+        self.assertEqual(len(device.received), 2)
 
 
 class WriteTests(unittest.TestCase):

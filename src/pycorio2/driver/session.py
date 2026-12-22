@@ -21,7 +21,7 @@ from __future__ import annotations
 import logging
 import time
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from enum import Enum
 from typing import Callable
 
@@ -156,11 +156,29 @@ class WritePolicy:
         return None
 
 
+@dataclass(frozen=True)
+class Identity:
+    """The unit a program expects to write to. A field left None is not checked."""
+
+    product_type: int | None = None
+    board_type: int | None = None
+    firmware_version: int | None = None
+
+    def __post_init__(self):
+        if all(getattr(self, item.name) is None for item in fields(self)):
+            raise ValueError("an identity needs at least one value")
+
+
+# The unit behind the registry's recorded evidence.
+C2_6104A_IDENTITY = Identity(product_type=118, board_type=94, firmware_version=570)
+
+
 class Session:
     def __init__(self, transport: Transport, *, timeout: float = DEFAULT_TIMEOUT, quiet: float = DEFAULT_QUIET,
                  clock: Callable[[], float] = time.monotonic, registry: Registry = REGISTRY,
                  policy: WritePolicy = WritePolicy(), cache: StateCache | None = None,
-                 listener: Listener | None = None, generation: int = 1, allow_audible_reads: bool = False):
+                 listener: Listener | None = None, generation: int = 1, allow_audible_reads: bool = False,
+                 expected_identity: Identity | None = None):
         if timeout <= 0 or quiet < 0:
             raise ValueError("timeout must be positive and quiet not negative")
         self.transport = transport
@@ -173,6 +191,8 @@ class Session:
         self.listener = listener
         self.generation = generation
         self.allow_audible_reads = allow_audible_reads
+        self.expected_identity = expected_identity
+        self._identified = False
         self.parser = StreamParser()
         self.capabilities: dict[Address, Capability] = {}
         self.issues = 0
@@ -195,6 +215,7 @@ class Session:
         self.transport.open()
         self.parser.reset()
         self._open = True
+        self._identified = False
         self._resync = False
         self._timed_out.clear()
         self._recent.clear()
@@ -365,6 +386,29 @@ class Session:
         return ReadResult(key, address, ReadStatus.VALUE, reply.payload,
                           reply.value(signed=definition is not None and definition.signed), self.generation)
 
+    def identity_refusal(self) -> str | None:
+        """Why this unit may not be written, or None. Read once per connection, before its first write."""
+        if self.expected_identity is None or self._identified:
+            return None
+        for item in fields(Identity):
+            expected = getattr(self.expected_identity, item.name)
+            if expected is None:
+                continue
+            try:
+                result = self.read(item.name)
+            except (ConnectionLost, NotConnected) as error:
+                return f"{item.name} was not read ({error}), expected {expected}"
+            if not result.ok:
+                return f"{item.name} was not read ({result.status.value}), expected {expected}"
+            if result.value != expected:
+                return f"{item.name} is {result.value}, expected {expected}"
+        self._identified = True
+        return None
+
+    def _known(self, address: Address) -> int | None:
+        state = self.cache.get(address)
+        return state.value if state.status is FieldStatus.KNOWN else None
+
     def write(self, key: str | FunctionDef, value: int, *, window: str | int = "A", output: int = 1,
               source: int | str | None = None) -> WriteResult:
         """Write one setting and verify it. Raises NotPermitted or ValidationError before sending."""
@@ -376,17 +420,20 @@ class Session:
         if definition.readable:
             self._refuse_audible(address)  # The write would be read back.
         request = protocol.write_request(address, value, signed=definition.signed)
-        previous_state = self.cache.get(address)
-        previous = previous_state.value if previous_state.status is FieldStatus.KNOWN else None
+        previous = self._known(address)
 
-        def result(outcome, detail="", **fields):
+        def result(outcome, detail="", **values):
             return WriteResult(definition.key, address, value, outcome, previous=previous,
-                               generation=self.generation, detail=detail, **fields)
+                               generation=self.generation, detail=detail, **values)
 
         if not self._open:
             return result(Outcome.NOT_SENT, "not connected")
         if address in self._timed_out:
             return result(Outcome.NOT_SENT, "an earlier request timed out; a fresh connection is required")
+        refusal = self.identity_refusal()
+        if refusal is not None:
+            return result(Outcome.NOT_SENT, refusal)
+        previous = self._known(address)  # The identity reads may have brought in a change.
         recent = self._recent.get(address)
         observed = self.unsolicited[address]
         contended = recent is not None and self.clock() - recent < CONTENTION_WINDOW
@@ -442,5 +489,5 @@ def open_tcp(host: str, port: int = 10001, *, connect_timeout: float = 5.0, **op
     return session
 
 
-__all__ = ["CorioError", "DeviceUpdate", "Outcome", "ReadResult", "ReadStatus", "Session", "StrayRefusal",
-           "TransportError", "WritePolicy", "WriteResult", "open_tcp"]
+__all__ = ["C2_6104A_IDENTITY", "CorioError", "DeviceUpdate", "Identity", "Outcome", "ReadResult", "ReadStatus",
+           "Session", "StrayRefusal", "TransportError", "WritePolicy", "WriteResult", "open_tcp"]
