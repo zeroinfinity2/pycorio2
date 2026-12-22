@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.4.0a4 — Safer profiles, and the evidence in one place
+
+Tested offline only. No result below comes from a new hardware test.
+
+- **Beep:** reading fan 1 status (0x271) or PSU 1 status (0x27F) made the unit
+  beep. Both are now refused by function code on every path, including raw
+  reads, any window, output or channel byte, and `Corio2.read_raw`. A caller can
+  allow them with `allow_audible_reads=True` (`allow_audible=True` on
+  `Corio2.read_raw`). `CorioClient` refuses a watch list that names them.
+- **Buzzer:** new `buzzer` setting (0x0CB, 0 Off, 1 On), from the manual and not
+  tried. Off also silences front-panel confirmations.
+- **Evidence:** the driver's register table now carries the bench results listed
+  under 0.1.0a1 to 0.3.0a1. Product, board, power cycles, board temperature and
+  fan speed do answer. A program that unlocks controls by
+  `Validation.WRITE_OBSERVED` will now unlock vertical shift, H and V zoom,
+  shrink, shrink enable, smoothing and source aspect; the last was tried on RGB2
+  only.
+- **Shrink:** `profile.plan` turns shrink on before moving the levels from 100 %,
+  and off only after they are back at 100 %, before leaving Advanced. It refuses
+  any other change of `shrink_enable`, or one whose state was not read. A level
+  set with shrink off gives a warning. `Plan.requires` lists what must still hold.
+- **Identity:** `expected_identity=` on `Session` and `CorioClient` checks
+  product, board and firmware once per connection, before the first write. A
+  wrong or unread value refuses every write unsent. `C2_6104A_IDENTITY` is the
+  unit the evidence comes from. Off unless asked for.
+- **Apply:** `profile.apply` reads the whole profile again after the last write.
+  If a setting moved or cannot be read, the outcome is `UNKNOWN` and
+  `ApplyReport.moved` names it.
+- **Simulator:** it reports the unit's identity, readings and Advanced-mode
+  settings. `inputs=` chooses its inputs and `silent=` the reads that time out;
+  by default none do.
+
 ## 0.4.0a3 — RackIO CORIO driver
 
 - Add RackIO's CORIO driver as `pycorio2.driver`, with a polling client, typed

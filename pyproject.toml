@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pycorio2"
-version = "0.4.0a3"
+version = "0.4.0a4"
 description = "Python control library for legacy tvONE CORIO2 video processors"
 readme = "README.md"
 requires-python = ">=3.10"
