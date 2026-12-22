@@ -19,7 +19,9 @@ The CLI also runs as `python -m pycorio2.driver`. For Ethernet, give
 `pycorio2-driver --help` for commands and `functions` for the
 [register reference](CORIO-COMMANDS.md). `info`, `state`, `probe` and
 `snapshot` send inquiries, and `monitor` listens for front-panel events.
-Fan 1 and PSU 1 status reads are blocked because they beeped on the C2-6104A.
+Fan 1 and PSU 1 status reads made the C2-6104A beep, so no command sends them.
+In code they are refused, raw reads included, unless the session or client is
+created with `allow_audible_reads=True`.
 
 ## Poll from an application
 
@@ -58,12 +60,32 @@ settings are blocked. The register reference records which operations have
 hardware evidence. RackIO's adapter uses that evidence to gate its live
 controls.
 
+The `buzzer` setting comes from the manual and has not been tried. Turning it
+off also silences the unit's front-panel confirmations.
+
+To write only to the unit you expect, give its identity. Product, board and
+firmware are read once per connection before the first write, and a wrong or
+unread value refuses every write unsent:
+
+```python
+from pycorio2.driver import C2_6104A_IDENTITY, WritePolicy
+
+client = CorioClient(factory, policy=WritePolicy(enabled=True), expected_identity=C2_6104A_IDENTITY)
+```
+
 Use `profile plan FILE` to see the changes before applying. Apply checks the
 plan against fresh readback before it sends any writes. The CLI saves a
-recovery file before the first write and stops on an unexpected result. It
-never applies the recovery file automatically. Driver profile and
-resolution files retain RackIO's format identifiers. The original
-`pycorio2 profile-*` commands use their own profile format.
+recovery file before the first write and stops on an unexpected result. After
+the last write it reads the whole profile again; if a setting moved or cannot be
+read, the outcome is unknown. It never applies the recovery file automatically.
+
+Shrink is turned on before its levels move from 100 %, and off after they
+return. Other ways of changing `shrink_enable` have not been tried and are
+refused. A level set while shrink is off reads back but does not change the
+picture, so the plan warns.
+
+Driver profile and resolution files retain RackIO's format identifiers. The
+original `pycorio2 profile-*` commands use their own profile format.
 
 `resolutions export --out FILE --allow-selector` requires confirmation because
 it moves the shared timing selector. Timing data is read only. The driver

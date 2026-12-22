@@ -6,9 +6,9 @@ from unittest.mock import patch
 
 from pycorio2.driver import protocol
 from pycorio2.driver.client import Connection, CorioClient, Superseded, WatchItem
-from pycorio2.driver.errors import TransportError
+from pycorio2.driver.errors import TransportError, ValidationError
 from pycorio2.driver.registry import REGISTRY
-from pycorio2.driver.session import Outcome, ReadStatus, WritePolicy
+from pycorio2.driver.session import Identity, Outcome, ReadStatus, WritePolicy
 from pycorio2.driver.simulator import LoopbackTransport, SimulatedCorio
 from pycorio2.driver.state import FieldStatus
 
@@ -250,11 +250,26 @@ class ClientTests(unittest.TestCase):
         bench.client._factory = factory
         bench.client.start()
         self.assertTrue(bench.online())
-        self.assertTrue(wait_for(lambda: bench.client.snapshot().value("air_temperature") == 30))
+        self.assertTrue(wait_for(lambda: bench.client.snapshot().value("air_temperature") == 29))
         request = protocol.read_request(REGISTRY.get("air_temperature").address()).encode()
         reads = [online for online, data in order if data == request]
         self.assertTrue(reads)
         self.assertTrue(all(reads))      # never read while synchronizing
+
+    def test_audible_reads_are_not_polled_unless_allowed(self):
+        watch = (WatchItem("fan1_status"),)
+        with self.assertRaisesRegex(ValidationError, "beep"):
+            CorioClient(lambda: None, watch=watch)
+        CorioClient(lambda: None, watch=watch, allow_audible_reads=True)
+
+    def test_a_client_refuses_to_write_to_the_wrong_unit(self):
+        bench = Bench(expected_identity=Identity(product_type=1))
+        self.addCleanup(bench.client.close)
+        bench.client.start()
+        self.assertTrue(bench.online())
+        self.assertIs(bench.client.write("h_shift", 80).result(5).outcome, Outcome.NOT_SENT)
+        self.assertEqual(bench.writes(), [])
+        self.assertTrue(bench.client.snapshot().online)
 
     def test_unknown_watch_key_is_refused(self):
         with self.assertRaises(KeyError):

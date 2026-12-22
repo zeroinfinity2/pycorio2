@@ -2,10 +2,11 @@
 
 The simulator follows the documented protocol and the behaviour seen on the
 C2-6104A: it replies with the value it holds, clamps writes to the documented
-range, refuses functions it does not know with ACK clear, stays silent for the
-inquiries that timed out on the real unit, and reports front-panel changes as
-unsolicited updates. It is a model, not evidence: anything it does beyond the
-documented and observed behaviour is an assumption made for testing.
+range, refuses functions it does not know with ACK clear, and reports front-panel
+changes as unsolicited updates. Its identity, readings and picture settings are the
+real unit's; pass silent= to make inquiries time out and inputs= to choose the
+inputs. It is a model, not evidence: anything it does beyond the documented and
+observed behaviour is an assumption made for testing.
 
 Nothing here opens a socket or a device.
 """
@@ -15,12 +16,12 @@ from __future__ import annotations
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Callable, Iterable
 
 from . import protocol
 from .errors import ConnectionLost, NotConnected
 from .protocol import Address, Packet, StreamParser
-from .registry import REGISTRY, TIMING_KEYS, Access, FunctionDef, Kind, Registry, Scope
+from .registry import REGISTRY, TIMING_KEYS, Access, FunctionDef, Kind, Registry, Scope, source_code
 
 
 class FakeClock:
@@ -41,24 +42,25 @@ class FakeClock:
 
 # Values seen in the standalone captures from the C2-6104A, plus documented defaults.
 OBSERVED = {
-    "firmware_version": 0x23A, "hours_in_use": 0x01629F, "air_temperature": 30, "preset_number": 1,
+    "firmware_version": 570, "product_type": 118, "board_type": 94, "firmware_updates": 3, "power_cycles": 68,
+    "hours_in_use": 90866, "air_temperature": 29, "board_temperature": 36, "regulator_temperature": 38,
+    "pld_temperature": 31, "fan_speed": 6272, "fan1_status": 0, "psu1_status": 0, "preset_number": 1,
     "output_resolution": 5, "output_image_type": 1, "output_enable": 1, "window_source": 0x11,
-    "source_resolution": 10, "window_enable": 1, "h_shift": 72,
+    "source_resolution": 10, "window_enable": 1, "h_shift": 72, "v_shift": 5,
+    "aspect_adjust": 1, "aspect_change": 0, "zoom_h": 132, "zoom_v": 127, "shrink_enable": 0, "shrink_h": 100,
+    "shrink_v": 100, "smoothing": 3, "aspect_correct": 0,
 }
 DEFAULTS = {
-    "resolution_count": 6, "still_image_count": 4, "firmware_updates": 1, "options_installed": 1 << 15,
-    "board_type": 1, "regulator_temperature": 35, "pld_temperature": 40, "psu1_status": 2, "standby": 0,
+    "resolution_count": 6, "still_image_count": 4, "options_installed": 1 << 15, "standby": 0, "buzzer": 1,
     "front_panel_lock": 0, "mode": 0, "output_image_type_digital": 0, "lock_source": 0x10, "lock_h_shift": 0,
-    "lock_v_shift": 0, "hdcp_required": 0, "hdcp_status": 5, "output_standard": 0, "zoom": 100, "zoom_h": 100,
-    "zoom_v": 100, "aspect_ratio_in": 133, "pan_h": 50, "pan_v": 50, "freeze": 0, "crop_h": 0, "crop_v": 0,
-    "v_shift": 0, "shrink": 100, "shrink_h": 100, "shrink_v": 100, "shrink_enable": 0, "shrink_pos_h": 50,
-    "shrink_pos_v": 50, "aspect_change": 0, "aspect_adjust": 0, "flicker_reduction": 0, "smoothing": 3,
-    "flip": 0, "temporal_interpolation": 0, "layer_priority": 0, "transition_type": 0, "aspect_correct": 0,
+    "lock_v_shift": 0, "hdcp_required": 0, "hdcp_status": 5, "output_standard": 0, "zoom": 100,
+    "aspect_ratio_in": 133, "pan_h": 50, "pan_v": 50, "freeze": 0, "crop_h": 0, "crop_v": 0, "shrink": 100,
+    "shrink_pos_h": 50, "shrink_pos_v": 50, "flicker_reduction": 0, "flip": 0,
+    "temporal_interpolation": 0, "layer_priority": 0, "transition_type": 0,
     "tl_left": 0, "tl_top": 0, "br_right": 0, "br_bottom": 0, "hdcp_advertise": 1, "hdcp_status_dvi": 0,
     "rgb_input_type": 8, "on_source_loss": 0, "source_stable": 1, "pixel_phase": 0, "image_to_adjust": 5,
 }
-# Inquiries that timed out on the C2-6104A.
-SILENT = frozenset(("product_type", "power_cycles", "board_temperature", "fan_speed", "fan1_status"))
+SILENT: frozenset[str] = frozenset()   # Keys that never answer, unless the caller names others.
 WINDOWS = "ABCDZ"
 SOURCES = (0x10, 0x11, 0x12, 0x13)
 
@@ -97,8 +99,11 @@ class SimulatedCorio:
     """The device side: parameter store and replies."""
 
     def __init__(self, registry: Registry = REGISTRY, *, latency: float = 0.01,
-                 resolutions: dict[int, dict[str, int]] | None = None):
+                 resolutions: dict[int, dict[str, int]] | None = None, inputs: Iterable[int | str] = SOURCES,
+                 silent: Iterable[str] | None = None):
         self.registry = registry
+        self.inputs = tuple(source_code(item) for item in inputs)
+        self.silent = frozenset(registry.get(key).key for key in (SILENT if silent is None else silent))
         self.latency = latency
         self.values: dict[Address, int] = {}
         self.resolutions = resolutions if resolutions is not None else default_resolutions()
@@ -112,8 +117,8 @@ class SimulatedCorio:
             for address in self._addresses(definition):
                 value = OBSERVED.get(definition.key, DEFAULTS.get(definition.key))
                 if definition.scope is Scope.WINDOW and address.window != ord("A"):
-                    value = {"window_source": 0x10 + (address.window - ord("A")) % 4, "window_enable": 0,
-                             "source_resolution": 0, "h_shift": 0}.get(definition.key, value)
+                    value = {"window_source": self.inputs[WINDOWS.index(chr(address.window)) % len(self.inputs)],
+                             "window_enable": 0, "source_resolution": 0, "h_shift": 0}.get(definition.key, value)
                 if value is not None:
                     self.values[address] = value & protocol.PAYLOAD_MASK
         self.values[self.address("resolution_count")] = len(self.resolutions)
@@ -123,7 +128,7 @@ class SimulatedCorio:
         if definition.scope is Scope.WINDOW:
             return [definition.address(window=letter) for letter in WINDOWS]
         if definition.scope is Scope.SOURCE:
-            return [definition.address(source=code) for code in SOURCES]
+            return [definition.address(source=code) for code in self.inputs]
         if definition.scope is Scope.RESOLUTION:
             return [] if definition.key in TIMING_KEYS else [definition.address()]
         return [definition.address()]
@@ -152,7 +157,7 @@ class SimulatedCorio:
         refuse = Packet(protocol.CMD_WRITE, packet.address, packet.payload or 0).encode()
         if packet.acknowledged or definition is None:
             return [refuse]
-        if definition.key in SILENT:
+        if definition.key in self.silent:
             return []
         if definition.scope is Scope.RESOLUTION and definition.key in TIMING_KEYS:
             selected = self.values[self.address("image_to_adjust")]

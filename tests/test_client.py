@@ -153,6 +153,16 @@ class ClientTests(unittest.TestCase):
             c.read_raw(Address(0x3FF))
         self.assertEqual(c.read("firmware"), 570)
 
+    def test_reads_that_make_the_unit_beep_are_refused_unsent(self):
+        c, s = self.connect()
+        for address in (Address(0x271), Address(0x27F), Address(0x27F, channel=0x11)):
+            with self.subTest(address=address), self.assertRaisesRegex(UnsupportedOperation, "beep"):
+                c.read_raw(address)
+        self.assertEqual(s.requests, [])
+        with self.assertRaises(Rejected):  # Allowed on purpose: sent, and this fake refuses it.
+            c.read_raw(Address(0x271), allow_audible=True)
+        self.assertEqual(len(s.requests), 1)
+
     def test_disconnect(self):
         c, s = self.connect()
         s.conn.shutdown(socket.SHUT_RDWR)

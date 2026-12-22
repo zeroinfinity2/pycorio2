@@ -4,15 +4,15 @@ pycorio2 helps you set up a tvONE CORIO2 scaler for retro gaming. Connect
 over Ethernet to check your scaler, save picture size and position in
 profiles, and restore those settings when you return to the same setup.
 
-The current prerelease is tested on a **tvONE C2-6104A with firmware 570**.
+pycorio2 is tested on a **tvONE C2-6104A with firmware 570**.
 Use it from a terminal or through the Python API. [Hardware validation](https://github.com/zeroinfinity2/pycorio2/blob/main/docs/VALIDATION.md)
 
-## Install the prerelease
+## Install
 
 Install Python 3.10 or later, then run this in a terminal.
 
 ```bash
-python -m pip install --pre pycorio2
+python -m pip install pycorio2
 ```
 
 ## Read-only first use
@@ -25,7 +25,7 @@ the device IDs and firmware version.
 python -m pycorio2 --host 192.0.2.10 identity
 ```
 
-Once that works, you can [save a picture profile](#persistent-software-profiles-03-alpha).
+Once that works, you can [save a picture profile](#persistent-software-profiles-03).
 
 ### More read-only options
 
@@ -90,7 +90,7 @@ The command captures the current state, requires typing TEST to authorize one wr
 
 The Python method `set_geometry(name, value, expected_current=None, expected_context=None)` requires `allow_writes=True` and also `allow_experimental_geometry=True` for all new selectors. It independently verifies the requested raw value and the current context; the supervised bench helper additionally compares the full captured state. Both flags are off by default.
 
-No output timing, aspect adjustment mode, source selection, freeze, power, native preset recall/store, firmware, HDCP, resolution-database or factory-reset writes are exposed in this alpha.
+No output timing, aspect adjustment mode, source selection, freeze, power, native preset recall/store, firmware, HDCP, resolution-database or factory-reset writes are exposed.
 
 ### Shrink dependency investigation
 
@@ -112,7 +112,7 @@ A successful readback and restoration don't establish visual effect unless the o
 Later bench tests confirmed shrink-enable transitions and H/V shrink changes
 with shrink enabled. [Changelog](https://github.com/zeroinfinity2/pycorio2/blob/main/CHANGELOG.md)
 
-## Persistent software profiles (0.3 alpha)
+## Persistent software profiles (0.3)
 
 Use a dedicated local profile directory (default `~/.pycorio2/profiles`; on Windows
 this is under your user home directory). The library stores immutable JSON capture
@@ -160,7 +160,7 @@ Conservative supported scope:
 - Timing/capture/apply are not atomic at the hardware level. Do not operate the front
   panel or other control clients while capturing/applying.
 - The conservative full-state checks make apply slow (one field can take tens of
-  seconds; many fields can take minutes). This is a bench-validation alpha rather
+  seconds; many fields can take minutes). This is a bench-validation tool rather
   than a fast real-time preset switcher. Optimize only after live acceptance.
 
 Python integration:
@@ -179,7 +179,7 @@ with Corio2.tcp("192.0.2.10") as c:
 #               accept_local_timing_ids=True)
 ```
 
-## Ethernet performance benchmark (0.3.1 alpha)
+## Ethernet performance benchmark (0.3.1)
 
 Run read-only pacing measurements on one persistent Ethernet connection:
 
@@ -214,7 +214,7 @@ requests in strict mode and 278 in fast mode (apply operation only, not preview)
 The live fast-mode shrink-profile runs took 25.289 and 19.617 seconds including
 the CLI and confirmation.
 
-## Experimental batch restoration (0.3.2 alpha)
+## Experimental batch restoration (0.3.2)
 
 ```bash
 pycorio2 --host 192.0.2.10 --command-gap-ms 0 profile-apply <profile-id> --batch --accept-local-timing-ids

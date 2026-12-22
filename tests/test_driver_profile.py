@@ -5,7 +5,7 @@ from pycorio2.driver import profile as profiles, resolutions
 from pycorio2.driver.errors import NotPermitted, ValidationError
 from pycorio2.driver.profile import Match, Profile, Setting, Severity, StepStatus
 from pycorio2.driver.registry import REGISTRY
-from pycorio2.driver.session import Outcome, Session, WritePolicy
+from pycorio2.driver.session import C2_6104A_IDENTITY, Outcome, Session, WritePolicy
 from pycorio2.driver.simulator import FakeClock, Faults, LoopbackTransport, SimulatedCorio
 from pycorio2.driver.state import FieldStatus
 
@@ -16,6 +16,7 @@ PROFILE_WRITES = WritePolicy(enabled=True, allow_high_impact=True)
 def build(policy=WritePolicy()):
     clock = FakeClock()
     device = SimulatedCorio()
+    device.set("aspect_adjust", 0)  # Simple, so that a profile has the mode to change as well.
     transport = LoopbackTransport(device, clock=clock, faults=Faults())
     session = Session(transport, clock=clock, policy=policy)
     session.open()
@@ -37,6 +38,7 @@ def stardew(**changes):
         "h_shift": Setting("h_shift", 22, window="A", output=1),
         "v_shift": Setting("v_shift", 4, window="A", output=1),
         "aspect_adjust": Setting("aspect_adjust", 1, window="A", output=1, label="Advanced"),
+        "shrink_enable": Setting("shrink_enable", 1, window="A", output=1, label="On"),
         "shrink_h": Setting("shrink_h", 89, window="A", output=1),
         "shrink_v": Setting("shrink_v", 96, window="A", output=1),
         "aspect_correct": Setting("aspect_correct", 0, source=0x11, label="Fill"),
@@ -136,7 +138,7 @@ class PlanTests(unittest.TestCase):
         target = stardew()
         prepared = profiles.plan(target, profiles.read_current(session, target))
         self.assertEqual([step.setting.key for step in prepared.steps],
-                         ["aspect_adjust", "shrink_h", "shrink_v", "h_shift", "v_shift", "smoothing"])
+                         ["aspect_adjust", "shrink_enable", "shrink_h", "shrink_v", "h_shift", "v_shift", "smoothing"])
         self.assertEqual({item.key for item in prepared.unchanged}, {"output_resolution", "aspect_correct"})
         self.assertFalse(prepared.blocked)
         self.assertEqual(writes(device), [])
@@ -200,7 +202,7 @@ class ApplyTests(unittest.TestCase):
     def test_interrupted_application_is_partial_and_not_restored(self):
         session, transport, device, prepared = self.prepare()
         original = device.received.copy()
-        # aspect_adjust and shrink_h succeed, then shrink_v gets no reply.
+        # aspect_adjust, shrink_enable and shrink_h succeed, then shrink_v gets no reply.
         count = {"n": 0}
         handle = device.handle
 
@@ -208,7 +210,7 @@ class ApplyTests(unittest.TestCase):
             responses = handle(packet)
             if not packet.is_read:
                 count["n"] += 1
-                if count["n"] == 3:
+                if count["n"] == 4:
                     transport.faults.drop_replies = 1
             return responses
 
@@ -216,15 +218,19 @@ class ApplyTests(unittest.TestCase):
         report = profiles.apply(session, prepared)
         self.assertIs(report.outcome, Outcome.PARTIAL)
         statuses = [step.status for step in report.steps]
-        self.assertEqual(statuses, [StepStatus.CONFIRMED, StepStatus.CONFIRMED, StepStatus.UNKNOWN,
-                                    StepStatus.NOT_ATTEMPTED, StepStatus.NOT_ATTEMPTED, StepStatus.NOT_ATTEMPTED])
-        self.assertEqual([step.setting.key for step in report.changed], ["aspect_adjust", "shrink_h"])
+        self.assertEqual(statuses, [StepStatus.CONFIRMED, StepStatus.CONFIRMED, StepStatus.CONFIRMED,
+                                    StepStatus.UNKNOWN, StepStatus.NOT_ATTEMPTED, StepStatus.NOT_ATTEMPTED,
+                                    StepStatus.NOT_ATTEMPTED])
+        self.assertEqual([step.setting.key for step in report.changed],
+                         ["aspect_adjust", "shrink_enable", "shrink_h"])
         self.assertEqual([step.setting.key for step in report.uncertain], ["shrink_v"])
-        self.assertEqual(len([packet for packet in device.received[len(original):] if not packet.is_read]), 3)
+        self.assertEqual(len([packet for packet in device.received[len(original):] if not packet.is_read]), 4)
         back = profiles.recovery_plan(report, profiles.read_current(session, report.recovery))
-        self.assertEqual([step.setting.key for step in back.steps], ["aspect_adjust", "shrink_h", "shrink_v"])
+        self.assertFalse(back.blocked)
+        self.assertEqual([step.setting.key for step in back.steps],
+                         ["shrink_h", "shrink_v", "shrink_enable", "aspect_adjust"])
         self.assertEqual({step.setting.key: step.setting.value for step in back.steps},
-                         {"aspect_adjust": 0, "shrink_h": 100, "shrink_v": 100})
+                         {"aspect_adjust": 0, "shrink_enable": 0, "shrink_h": 100, "shrink_v": 100})
 
     def test_stops_when_state_changed_since_the_plan(self):
         session, _, device, prepared = self.prepare()
@@ -249,8 +255,8 @@ class ApplyTests(unittest.TestCase):
         device.limits["shrink_h"] = (95, 100)
         report = profiles.apply(session, prepared)
         self.assertIs(report.outcome, Outcome.PARTIAL)
-        self.assertIs(report.steps[1].status, StepStatus.CLAMPED)
-        self.assertEqual(report.steps[1].after, 95)
+        self.assertIs(report.steps[2].status, StepStatus.CLAMPED)
+        self.assertEqual(report.steps[2].after, 95)
 
     def test_first_step_rejected_is_rejected(self):
         session, transport, device, prepared = self.prepare()
@@ -258,6 +264,56 @@ class ApplyTests(unittest.TestCase):
         report = profiles.apply(session, prepared)
         self.assertIs(report.outcome, Outcome.NOT_SENT)
         self.assertIn("prerequisite", report.detail)
+
+    def after_last_write(self, device, prepared, action):
+        """Run action once the device has handled the plan's last write and its readback."""
+        handle, seen = device.handle, []
+
+        def hooked(packet):
+            replies = handle(packet)
+            seen.append(packet)
+            last = prepared.steps[-1].setting.address()
+            if len(seen) > 1 and packet.is_read and packet.address == last == seen[-2].address \
+                    and not seen[-2].is_read:
+                action()
+            return replies
+        device.handle = hooked
+
+    def test_a_setting_moved_by_a_later_write_leaves_the_outcome_unknown(self):
+        for key, value, written in (("shrink_h", 90, True), ("output_resolution", 3, False)):
+            with self.subTest(key=key):
+                session, _, device, prepared = self.prepare()
+                self.after_last_write(device, prepared, lambda: device.set(key, value))
+                report = profiles.apply(session, prepared)
+                self.assertIs(report.outcome, Outcome.UNKNOWN)
+                self.assertIn(f"{key} is {value}", report.detail)
+                self.assertEqual([item.setting.key for item in report.moved], [key])
+                self.assertEqual([item.setting.key for item in report.uncertain], [key] if written else [])
+                self.assertEqual(len(writes(device)), len(prepared.steps))  # Nothing is written again.
+                back = profiles.recovery_plan(report, profiles.read_current(session, report.recovery))
+                self.assertIn(key, [item.key for item in back.profile.settings])
+
+    def test_a_profile_that_cannot_be_read_again_is_unknown(self):
+        for fault in ("silent", "lost"):
+            with self.subTest(fault=fault):
+                session, transport, device, prepared = self.prepare()
+                self.after_last_write(device, prepared, lambda: (
+                    setattr(device, "silent", {"v_shift"}) if fault == "silent"
+                    else setattr(transport.faults, "disconnect_on_send", 1)))
+                report = profiles.apply(session, prepared)
+                self.assertIs(report.outcome, Outcome.UNKNOWN)
+                self.assertIn("v_shift was not read", report.detail)
+                self.assertIsNotNone(report.recovery)
+
+    def test_the_wrong_unit_is_refused_before_anything_is_kept_or_written(self):
+        session, _, device, prepared = self.prepare()
+        session.expected_identity = C2_6104A_IDENTITY
+        device.set("board_type", 1)
+        kept = []
+        report = profiles.apply(session, prepared, keep_recovery=kept.append)
+        self.assertIs(report.outcome, Outcome.NOT_SENT)
+        self.assertIn("board_type is 1", report.detail)
+        self.assertEqual((kept, writes(device)), ([], []))
 
     def test_blocked_plan_sends_nothing(self):
         session, _, device = build(PROFILE_WRITES)
@@ -267,6 +323,98 @@ class ApplyTests(unittest.TestCase):
         report = profiles.apply(session, prepared)
         self.assertIs(report.outcome, Outcome.NOT_SENT)
         self.assertEqual(writes(device), [])
+
+
+class ShrinkOrderTests(unittest.TestCase):
+    """Shrink on: enable, then the levels. Off: the levels to 100 %, then disable."""
+
+    def bench(self, enable=0, h=100, v=100, mode=1):
+        session, transport, device = build(PROFILE_WRITES)
+        for key, value in (("shrink_enable", enable), ("shrink_h", h), ("shrink_v", v), ("aspect_adjust", mode)):
+            device.set(key, value)
+        return session, transport, device
+
+    def plan(self, session, **values):
+        target = Profile("Shrink", tuple(Setting(key, value, window="A", output=1) for key, value in values.items()))
+        return profiles.plan(target, profiles.read_current(session, target))
+
+    def test_turning_on_enables_first(self):
+        session, _, device = self.bench()
+        report = profiles.apply(session, self.plan(session, shrink_h=89, shrink_v=96, shrink_enable=1))
+        self.assertIs(report.outcome, Outcome.CONFIRMED, report.detail)
+        self.assertEqual([step.setting.key for step in report.steps], ["shrink_enable", "shrink_h", "shrink_v"])
+
+    def test_turning_off_restores_the_levels_first(self):
+        session, _, device = self.bench(enable=1, h=89, v=96)
+        report = profiles.apply(session, self.plan(session, shrink_enable=0, shrink_h=100, shrink_v=100, h_shift=80))
+        self.assertIs(report.outcome, Outcome.CONFIRMED, report.detail)
+        self.assertEqual([REGISTRY.for_address(packet.address).key for packet in writes(device)],
+                         ["shrink_h", "shrink_v", "shrink_enable", "h_shift"])
+
+    def test_leaving_advanced_waits_until_shrink_is_off(self):
+        session, _, device = self.bench(enable=1, h=89)
+        report = profiles.apply(session, self.plan(session, aspect_adjust=0, shrink_enable=0, shrink_h=100))
+        self.assertIs(report.outcome, Outcome.CONFIRMED, report.detail)
+        self.assertEqual([step.setting.key for step in report.steps], ["shrink_h", "shrink_enable", "aspect_adjust"])
+
+    def test_a_change_the_bench_has_not_tried_is_refused(self):
+        cases = (
+            ("on from 89 %", dict(h=89), dict(shrink_enable=1), "shrink_h"),
+            ("on from 89 %, even back to 100", dict(h=89), dict(shrink_enable=1, shrink_h=100), "shrink_h"),
+            ("off to 89 %", dict(enable=1), dict(shrink_enable=0, shrink_h=89), "shrink_h"),
+            ("off with V left at 96 %", dict(enable=1, v=96), dict(shrink_enable=0, shrink_h=100), "shrink_v"),
+            ("on in Simple", dict(mode=0), dict(shrink_enable=1), "aspect_adjust"),
+            ("on into Simple", dict(), dict(shrink_enable=1, aspect_adjust=0), "aspect_adjust"),
+            ("off in Simple", dict(enable=1, mode=0), dict(shrink_enable=0), "aspect_adjust"),
+        )
+        for name, state, values, key in cases:
+            with self.subTest(name):
+                session, _, device = self.bench(**state)
+                prepared = self.plan(session, **values)
+                self.assertTrue(prepared.blocked)
+                self.assertIn(key, " ".join(item.message for item in prepared.problems))
+                self.assertIs(profiles.apply(session, prepared).outcome, Outcome.NOT_SENT)
+                self.assertEqual(writes(device), [])
+
+    def test_an_unread_shrink_state_is_refused(self):
+        for silent in ("shrink_enable", "shrink_v", "aspect_adjust"):
+            with self.subTest(silent):
+                session, _, device = self.bench()
+                device.silent = {silent}
+                self.assertTrue(self.plan(session, shrink_enable=1).blocked)
+
+    def test_a_level_moved_since_the_plan_stops_the_change(self):
+        for values in (dict(shrink_enable=1), dict(shrink_enable=1, shrink_h=89)):
+            with self.subTest(values=values):
+                session, _, device = self.bench()
+                prepared = self.plan(session, **values)
+                self.assertFalse(prepared.blocked)
+                device.set("shrink_h", 89)
+                report = profiles.apply(session, prepared)
+                self.assertIs(report.outcome, Outcome.NOT_SENT)
+                self.assertEqual(writes(device), [])
+
+    def test_no_check_when_shrink_enable_does_not_change(self):
+        session, _, _ = self.bench(enable=1, h=89, v=96)
+        prepared = self.plan(session, shrink_enable=1, shrink_h=80, shrink_v=80)
+        self.assertEqual((prepared.blocked, prepared.requires), (False, ()))
+
+    def test_recovery_goes_back_in_the_right_order(self):
+        session, _, device = self.bench()
+        report = profiles.apply(session, self.plan(session, shrink_enable=1, shrink_h=89, shrink_v=96))
+        back = profiles.recovery_plan(report, profiles.read_current(session, report.recovery))
+        self.assertFalse(back.blocked)
+        self.assertEqual([step.setting.key for step in back.steps], ["shrink_h", "shrink_v", "shrink_enable"])
+
+    def test_shrink_set_with_shrink_off_warns(self):
+        def warned(**values):
+            target = Profile("Shrink", tuple(Setting(key, value, window="A", output=1)
+                                             for key, value in values.items()))
+            return {item.key for item in profiles.validate(target)
+                    if item.severity is Severity.WARNING and "shrink_enable" in item.message}
+        self.assertEqual(warned(aspect_adjust=1, shrink_enable=0, shrink_h=89, shrink_v=100), {"shrink_h"})
+        self.assertEqual(warned(aspect_adjust=1, shrink_v=96), {"shrink_v"})
+        self.assertEqual(warned(aspect_adjust=1, shrink_enable=1, shrink_h=89), set())
 
 
 class ResolutionTests(unittest.TestCase):

@@ -8,6 +8,7 @@ import threading
 import time
 from typing import Any, Mapping
 
+from .driver.registry import AUDIBLE_FUNCTIONS
 from .errors import (ConnectionLost, CorioError, Rejected, RequestTimeout,
                      UnsupportedOperation, UnstableSnapshot, WriteUncertain)
 from .fields import (CONTEXT_FIELDS, FIELDS, GEOMETRY_FIELDS,
@@ -253,12 +254,15 @@ class Corio2:
                     self._pending = None
                     self._last_completed = time.monotonic()
 
-    def read_raw(self, address: Address) -> int:
+    def read_raw(self, address: Address, *, allow_audible: bool = False) -> int:
         """Read a raw unsigned 24-bit value at a caller-selected address.
 
         Use known passive functions; some indexed protocol reads advance device
-        cursors. Named reads are preferred for known C2-6104A settings.
+        cursors. Named reads are preferred for known C2-6104A settings. The two
+        that make the unit beep are refused unless ``allow_audible`` is set.
         """
+        if address.function in AUDIBLE_FUNCTIONS and not allow_audible:
+            raise UnsupportedOperation(f"Reading 0x{address.function:03X} makes the C2-6104A beep")
         return self._exchange(Packet(Flag.READ, address))
 
     def read(self, name: str, *, source: int | None = None) -> int:
@@ -344,7 +348,7 @@ class Corio2:
             raise UnsupportedOperation("Writes disabled; opt in with allow_writes=True")
         identity = self.identity()
         if identity != {"product_id": 118, "board_id": 94, "firmware": 570}:
-            raise UnsupportedOperation("Writes limited to the tested identity/firmware in this alpha")
+            raise UnsupportedOperation("Writes limited to the tested identity/firmware")
         context = self._context()
         self._validate_context(context)
         return context
@@ -403,7 +407,7 @@ class Corio2:
             raise UnsupportedOperation("Only Fill and Aspect have independent live write tests")
         with self._operation:
             context = self._write_guard()
-            # Restrict this first alpha to the exact source tested.
+            # Restricted to the exact source tested.
             if context["window_source"] != 0x11:
                 raise UnsupportedOperation("Only source 0x11 has been hardware write-tested")
             if expected_context is not None and context != expected_context:
