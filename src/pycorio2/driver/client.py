@@ -25,9 +25,9 @@ from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any, Callable, Iterable
 
-from .errors import ConnectionLost, CorioError, NotConnected, TransportError
+from .errors import ConnectionLost, CorioError, NotConnected, TransportError, ValidationError
 from .protocol import Address
-from .registry import REGISTRY, FunctionDef, Poll, Registry, Scope
+from .registry import AUDIBLE_FUNCTIONS, REGISTRY, FunctionDef, Poll, Registry, Scope
 from .session import (DEFAULT_QUIET, DEFAULT_TIMEOUT, Outcome, ReadResult, ReadStatus, Session,
                                   WritePolicy, WriteResult)
 from .state import Capability, FieldState, FieldStatus, StateCache
@@ -151,7 +151,8 @@ class CorioClient:
                  quiet: float = DEFAULT_QUIET, poll_interval: float = 5.0, policy: WritePolicy = WritePolicy(),
                  watch: Iterable[WatchItem] = DEFAULT_WATCH, queue_size: int = 8, reconnect_min: float = 1.0,
                  reconnect_max: float = 30.0, listener: Callable[[object], None] | None = None,
-                 clock: Callable[[], float] = time.monotonic, registry: Registry = REGISTRY, name: str = "corio"):
+                 clock: Callable[[], float] = time.monotonic, registry: Registry = REGISTRY, name: str = "corio",
+                 allow_audible_reads: bool = False):
         if poll_interval <= 0 or reconnect_min <= 0 or reconnect_max < reconnect_min:
             raise ValueError("invalid timing")
         self._factory = transport_factory
@@ -159,9 +160,11 @@ class CorioClient:
         self._quiet = quiet
         self._poll_interval = poll_interval
         self._policy = policy
+        self._allow_audible_reads = allow_audible_reads
         self._watch = tuple(watch)
         for item in self._watch:
-            registry.get(item.key)
+            if registry.get(item.key).function in AUDIBLE_FUNCTIONS and not allow_audible_reads:
+                raise ValidationError(f"{item.key} is not polled: reading it makes the C2-6104A beep")
         self._reconnect = (reconnect_min, reconnect_max)
         self._listener = listener
         self._clock = clock
@@ -423,7 +426,8 @@ class CorioClient:
         generation = self._generation + 1
         session = Session(self._factory(), timeout=self._timeout, quiet=self._quiet, clock=self._clock,
                           registry=self._registry, policy=self._policy, cache=self._cache,
-                          listener=self._event, generation=generation)
+                          listener=self._event, generation=generation,
+                          allow_audible_reads=self._allow_audible_reads)
         self._set(connection=Connection.CONNECTING)
         session.open()
         self._capabilities = dict(session.capabilities)

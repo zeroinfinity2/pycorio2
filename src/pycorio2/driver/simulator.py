@@ -48,6 +48,7 @@ OBSERVED = {
 DEFAULTS = {
     "resolution_count": 6, "still_image_count": 4, "firmware_updates": 1, "options_installed": 1 << 15,
     "board_type": 1, "regulator_temperature": 35, "pld_temperature": 40, "psu1_status": 2, "standby": 0,
+    "buzzer": 1,
     "front_panel_lock": 0, "mode": 0, "output_image_type_digital": 0, "lock_source": 0x10, "lock_h_shift": 0,
     "lock_v_shift": 0, "hdcp_required": 0, "hdcp_status": 5, "output_standard": 0, "zoom": 100, "zoom_h": 100,
     "zoom_v": 100, "aspect_ratio_in": 133, "pan_h": 50, "pan_v": 50, "freeze": 0, "crop_h": 0, "crop_v": 0,

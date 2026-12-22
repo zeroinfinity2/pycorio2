@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from pycorio2.driver import protocol
 from pycorio2.driver.client import Connection, CorioClient, Superseded, WatchItem
-from pycorio2.driver.errors import TransportError
+from pycorio2.driver.errors import TransportError, ValidationError
 from pycorio2.driver.registry import REGISTRY
 from pycorio2.driver.session import Outcome, ReadStatus, WritePolicy
 from pycorio2.driver.simulator import LoopbackTransport, SimulatedCorio
@@ -255,6 +255,12 @@ class ClientTests(unittest.TestCase):
         reads = [online for online, data in order if data == request]
         self.assertTrue(reads)
         self.assertTrue(all(reads))      # never read while synchronizing
+
+    def test_audible_reads_are_not_polled_unless_allowed(self):
+        watch = (WatchItem("fan1_status"),)
+        with self.assertRaisesRegex(ValidationError, "beep"):
+            CorioClient(lambda: None, watch=watch)
+        CorioClient(lambda: None, watch=watch, allow_audible_reads=True)
 
     def test_unknown_watch_key_is_refused(self):
         with self.assertRaises(KeyError):

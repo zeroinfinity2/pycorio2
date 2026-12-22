@@ -17,12 +17,13 @@ Generated from the driver registry by `pycorio2-driver functions --markdown`.
 | `regulator_temperature` | `0x147` | system | read | C | read_only | read_observed: 38 | p.54 Regulators temp.(deg.C) |  |
 | `pld_temperature` | `0x111` | system | read | C | read_only | read_observed: 31 | p.54 PLD temp. (deg.C) |  |
 | `fan_speed` | `0x0CE` | system | read | rpm | read_only | no_reply_observed: Timed out | p.54 Fan speed (rpm) |  |
-| `fan1_status` | `0x271` | system | read | 0 OK, 1 Fast, 2 Slow, 3 STOP | read_only | read_observed: 0, with a beep | p.54 Fan 1 status | Each read makes the C2-6104A beep once (2026-12-20), so the driver refuses to read it by key. |
-| `psu1_status` | `0x27F` | system | read | 0 Fault, 1 NoPower, 2 OK, 3 Missing | read_only | read_observed: 0, with a beep | p.54 PSU 1 status | Each read makes the C2-6104A beep once (2026-12-20), so the driver refuses to read it by key. |
+| `fan1_status` | `0x271` | system | read | 0 OK, 1 Fast, 2 Slow, 3 STOP | read_only | read_observed: 0, with a beep | p.54 Fan 1 status | Each read makes the C2-6104A beep once (2026-12-20), so it is refused unless the caller allows it. |
+| `psu1_status` | `0x27F` | system | read | 0 Fault, 1 NoPower, 2 OK, 3 Missing | read_only | read_observed: 0, with a beep | p.54 PSU 1 status | Each read makes the C2-6104A beep once (2026-12-20), so it is refused unless the caller allows it. |
 | `options_installed` | `0x264` | system | read |  | read_only | documented | p.55 Options installed or attached | Bit 15 is Ethernet. |
 | `standby` | `0x281` | system | read_write | 0 Operating, 1 Standby | action (high impact) | documented | p.55 System STANDBY | Writing it changes the power state. Not part of the menu system. |
 | `front_panel_lock` | `0x0FC` | system | read_write | 0 Unlocked, 1 Locked | action | documented | p.55 Front panel lock |  |
 | `mode` | `0x109` | system | read | 0 Switcher, 1 Independent, 2 Dual PIP | read_only | documented | p.44 Top level / Mode | Dual-channel units only. Documented as adjustable; read only here. |
+| `buzzer` | `0x0CB` | system | read_write | 0 Off, 1 On | reversible | documented | p.54 Buzzer | From the manual, not tried. Off also silences front-panel confirmations (p. 39). The manual does not say whether it outlasts a power cycle without Store. |
 | `store_settings` | `0x0C8` | system | trigger | 1..1 | persistent | documented | p.54 Store | Stores the power-on settings and the macro 5 restore state. |
 | `baud_rate` | `0x0AB` | system | read_write | 0 9600, 1 19200, 2 28800, 3 33600, 4 38400, 5 57600, 6 115200 | protected | documented | p.54 RS232 Baud rate |  |
 | `emulate_button` | `0x24F` | system | trigger |  | protected | documented | p.55 Emulate button press | Payloads include power down and factory reset. |

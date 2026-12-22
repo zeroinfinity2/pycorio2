@@ -1,9 +1,10 @@
 import unittest
+from dataclasses import replace
 
 from pycorio2.driver import protocol
 from pycorio2.driver.errors import NotPermitted, ParseFault, ValidationError
-from pycorio2.driver.protocol import ParseIssue
-from pycorio2.driver.registry import REGISTRY
+from pycorio2.driver.protocol import Address, ParseIssue
+from pycorio2.driver.registry import REGISTRY, Registry, Validation
 from pycorio2.driver.session import (DeviceUpdate, Outcome, ReadStatus, Session, StrayRefusal, WritePolicy)
 from pycorio2.driver.simulator import FakeClock, Faults, LoopbackTransport, SimulatedCorio
 from pycorio2.driver.state import Capability, FieldStatus, Origin
@@ -36,6 +37,45 @@ class ReadTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValidationError, "beep"):
                     session.read_address(REGISTRY.get(key).address())
         self.assertEqual(device.received, [])
+
+    def test_no_address_form_gets_around_the_beep_refusal(self):
+        session, _, device, _, _ = build()
+        for function in (0x271, 0x27F):
+            for address in (Address(0, ord("B"), 0, function), Address(0, ord("A"), 1, function),
+                            Address(0x11, ord("A"), 0, function), Address(0, ord("a"), 0, function)):
+                with self.subTest(address=address), self.assertRaisesRegex(ValidationError, "beep"):
+                    session.read_address(address)
+        self.assertEqual(device.received, [])
+
+    def test_a_registry_without_the_flag_does_not_lift_the_beep_refusal(self):
+        plain = Registry(replace(item, audible=False) for item in REGISTRY)
+        device = SimulatedCorio(plain)
+        session = Session(LoopbackTransport(device, clock=FakeClock()), registry=plain)
+        session.open()
+        with self.assertRaisesRegex(ValidationError, "beep"):
+            session.read("psu1_status")
+        self.assertEqual(device.received, [])
+
+    def test_a_caller_can_deliberately_allow_audible_reads(self):
+        device = SimulatedCorio()
+        session = Session(LoopbackTransport(device, clock=FakeClock()), allow_audible_reads=True)
+        session.open()
+        self.assertTrue(session.read("psu1_status").ok)
+        self.assertEqual(len(device.received), 1)
+
+    def test_the_buzzer_is_an_ordinary_guarded_setting(self):
+        definition = REGISTRY.get("buzzer")
+        self.assertEqual((definition.function, definition.validation), (0x0CB, Validation.DOCUMENTED))
+        session, _, device, _, _ = build(policy=WritePolicy())
+        with self.assertRaises(NotPermitted):
+            session.write("buzzer", 0)
+        self.assertEqual(device.received, [])
+        session, _, device, _, _ = build(policy=WritePolicy(enabled=True))
+        self.assertIs(session.write("buzzer", 0).outcome, Outcome.CONFIRMED)
+        self.assertEqual(device.get("buzzer"), 0)
+        self.assertEqual(device.nonvolatile_writes, [])
+        with self.assertRaises(ValidationError):
+            session.write("buzzer", 2)
 
     def test_read_reports_value_and_updates_state(self):
         session, _, _, _, _ = build()

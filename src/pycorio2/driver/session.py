@@ -29,7 +29,7 @@ from . import protocol
 from .errors import (ConnectionLost, CorioError, NotConnected, NotPermitted, TransportError,
                                  ValidationError)
 from .protocol import Address, Packet, ParseIssue, StreamParser
-from .registry import REGISTRY, Access, FunctionDef, Registry, Safety
+from .registry import AUDIBLE_FUNCTIONS, REGISTRY, Access, FunctionDef, Registry, Safety
 from .state import Capability, FieldStatus, Origin, StateCache
 from .transport import Transport
 
@@ -160,7 +160,7 @@ class Session:
     def __init__(self, transport: Transport, *, timeout: float = DEFAULT_TIMEOUT, quiet: float = DEFAULT_QUIET,
                  clock: Callable[[], float] = time.monotonic, registry: Registry = REGISTRY,
                  policy: WritePolicy = WritePolicy(), cache: StateCache | None = None,
-                 listener: Listener | None = None, generation: int = 1):
+                 listener: Listener | None = None, generation: int = 1, allow_audible_reads: bool = False):
         if timeout <= 0 or quiet < 0:
             raise ValueError("timeout must be positive and quiet not negative")
         self.transport = transport
@@ -172,6 +172,7 @@ class Session:
         self.cache = cache if cache is not None else StateCache(registry, clock=clock)
         self.listener = listener
         self.generation = generation
+        self.allow_audible_reads = allow_audible_reads
         self.parser = StreamParser()
         self.capabilities: dict[Address, Capability] = {}
         self.issues = 0
@@ -328,6 +329,11 @@ class Session:
         definition = self.registry.get(key)
         return definition, definition.address(window=window, output=output, source=source)
 
+    def _refuse_audible(self, address: Address) -> None:
+        if address.function in AUDIBLE_FUNCTIONS and not self.allow_audible_reads:
+            raise ValidationError(f"function 0x{address.function:03X} is not read: reading it makes the "
+                                  "C2-6104A beep (allow_audible_reads permits it)")
+
     def read(self, key: str | FunctionDef, *, window: str | int = "A", output: int = 1,
              source: int | str | None = None) -> ReadResult:
         definition, address = self._resolve(key, window, output, source)
@@ -336,10 +342,9 @@ class Session:
         return self.read_address(address)
 
     def read_address(self, address: Address) -> ReadResult:
-        """Read an address, refusing known commands that make the C2-6104A beep."""
+        """Read an address, refusing the ones that make the C2-6104A beep unless the session allows them."""
+        self._refuse_audible(address)
         definition = self.registry.for_address(address)
-        if definition is not None and definition.audible:
-            raise ValidationError(f"{definition.key} is not read: reading it makes the C2-6104A beep")
         key = definition.key if definition is not None else None
         if not self._open:
             return ReadResult(key, address, ReadStatus.NOT_SENT, generation=self.generation, detail="not connected")
@@ -368,6 +373,8 @@ class Session:
         if reason is not None:
             raise NotPermitted(reason)
         definition.check(value)
+        if definition.readable:
+            self._refuse_audible(address)  # The write would be read back.
         request = protocol.write_request(address, value, signed=definition.signed)
         previous_state = self.cache.get(address)
         previous = previous_state.value if previous_state.status is FieldStatus.KNOWN else None

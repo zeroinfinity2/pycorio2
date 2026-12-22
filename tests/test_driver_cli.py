@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from pycorio2.driver import cli
+from pycorio2.driver.simulator import SimulatedCorio
 
 
 def run(*argv, stdin_tty=False):
@@ -77,6 +78,25 @@ class SimulatedCommandTests(unittest.TestCase):
                 with self.subTest(command=command):
                     code, text, _ = run("--simulate", command)
                     self.assertEqual(code, cli.EXIT_OK, text)
+
+    def test_no_command_sends_a_read_that_beeps(self):
+        received = []
+        handle = SimulatedCorio.handle
+
+        def record(device, packet):
+            received.append(packet.address.function)
+            return handle(device, packet)
+
+        with mock.patch.object(SimulatedCorio, "handle", record), \
+                mock.patch("pycorio2.driver.simulator.SILENT", frozenset()):
+            self.assertEqual(run("--simulate", "probe")[0], cli.EXIT_OK)
+            for argv in (("read", "fan1_status"), ("read-raw", "27F"), ("read-raw", "271", "--channel", "0x11")):
+                with self.subTest(argv=argv):
+                    code, _, err = run("--simulate", *argv)
+                    self.assertEqual(code, cli.EXIT_USAGE)
+                    self.assertIn("beep", err)
+        self.assertIn(0x0CB, received)
+        self.assertFalse({0x271, 0x27F} & set(received))
 
     def test_writes_need_explicit_enabling(self):
         with mock.patch.object(cli, "make_session", side_effect=AssertionError("must not connect")):

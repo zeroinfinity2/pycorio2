@@ -173,7 +173,7 @@ class FunctionDef:
     notes: str = ""
     poll: Poll = Poll.NONE
     high_impact: bool = False
-    audible: bool = False   # Reading it makes the C2-6104A beep, so nothing reads it by key.
+    audible: bool = False   # Reading it makes the C2-6104A beep, so a session refuses to by default.
 
     def __post_init__(self):
         if self.access is Access.READ and self.safety is not Safety.READ_ONLY:
@@ -284,11 +284,11 @@ FUNCTIONS: tuple[FunctionDef, ...] = (
     _f("fan1_status", "Fan 1 status", 0x271, S, RD, Kind.ENUM, 54, "Fan 1 status",
        enum={0: "OK", 1: "Fast", 2: "Slow", 3: "STOP"}, validation=Validation.READ_OBSERVED,
        observed="0, with a beep", audible=True,
-       notes="Each read makes the C2-6104A beep once (2026-12-20), so the driver refuses to read it by key."),
+       notes="Each read makes the C2-6104A beep once (2026-12-20), so it is refused unless the caller allows it."),
     _f("psu1_status", "PSU 1 status", 0x27F, S, RD, Kind.ENUM, 54, "PSU 1 status",
        enum={0: "Fault", 1: "NoPower", 2: "OK", 3: "Missing"}, validation=Validation.READ_OBSERVED,
        observed="0, with a beep", audible=True,
-       notes="Each read makes the C2-6104A beep once (2026-12-20), so the driver refuses to read it by key."),
+       notes="Each read makes the C2-6104A beep once (2026-12-20), so it is refused unless the caller allows it."),
     _f("options_installed", "Options installed", 0x264, S, RD, Kind.BITMASK, 55,
        "Options installed or attached", poll=Poll.STATIC, notes="Bit 15 is Ethernet."),
     _f("standby", "System standby", 0x281, S, RW, Kind.BOOLEAN, 55, "System STANDBY",
@@ -299,6 +299,9 @@ FUNCTIONS: tuple[FunctionDef, ...] = (
     _f("mode", "Top level mode", 0x109, S, RD, Kind.ENUM, 44, "Top level / Mode",
        enum={0: "Switcher", 1: "Independent", 2: "Dual PIP"},
        notes="Dual-channel units only. Documented as adjustable; read only here."),
+    _f("buzzer", "Buzzer", 0x0CB, S, RW, Kind.BOOLEAN, 54, "Buzzer", enum=OFF_ON, safety=Safety.REVERSIBLE,
+       notes="From the manual, not tried. Off also silences front-panel confirmations (p. 39). The manual does "
+             "not say whether it outlasts a power cycle without Store."),
     _f("store_settings", "Store settings", 0x0C8, S, TR, Kind.UNSIGNED, 54, "Store", minimum=1, maximum=1,
        safety=Safety.PERSISTENT, persistence=Persistence.STORED,
        notes="Stores the power-on settings and the macro 5 restore state."),
@@ -529,3 +532,6 @@ class Registry:
 
 
 REGISTRY = Registry(FUNCTIONS)
+
+# Matched by function code, so no window, output or channel byte gets around the refusal.
+AUDIBLE_FUNCTIONS = frozenset(item.function for item in FUNCTIONS if item.audible)
