@@ -10,6 +10,8 @@ are never used to decide what to send.
 - Applying a profile is not atomic. Settings are written one at a time in
   APPLY_ORDER, each verified by readback, and the run stops at the first result that
   is not confirmed, or at a setting that changed since the plan was made.
+- After the last write the whole profile is read again. If anything moved or cannot be
+  read, the outcome is unknown, although each write was confirmed when it was made.
 - Before the first write, the current values are read into a recovery snapshot. A
   failed run reports what changed, what did not and what is uncertain, and offers a
   recovery plan. Nothing is restored automatically.
@@ -19,11 +21,11 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
 from typing import Callable, Mapping
 
-from .errors import NotPermitted, ValidationError
+from .errors import ConnectionLost, NotConnected, NotPermitted, ValidationError
 from .protocol import Address
 from .registry import REGISTRY, FunctionDef, Registry, Safety, Scope, source_code, source_label
 from .session import Outcome, ReadStatus, Session
@@ -486,6 +488,7 @@ class ApplyReport:
     steps: tuple[StepReport, ...]
     recovery: Profile | None = None
     detail: str = ""
+    moved: tuple[StepReport, ...] = ()   # Not at the profile's value when read again at the end.
 
     @property
     def changed(self) -> tuple[StepReport, ...]:
@@ -588,7 +591,36 @@ def apply(session: Session, prepared: Plan, *, registry: Registry = REGISTRY,
     if outcome is not Outcome.CONFIRMED and changed and any(
             item.status is StepStatus.CONFIRMED for item in reports):
         outcome = Outcome.PARTIAL
-    return ApplyReport(name, outcome, tuple(reports), snapshot, detail)
+    moved: tuple[StepReport, ...] = ()
+    if outcome is Outcome.CONFIRMED and changed:
+        moved = _moved(session, prepared.profile, registry)
+        if moved:
+            found = {item.setting: item for item in moved}
+            reports = [replace(item, status=StepStatus.UNKNOWN, after=found[item.setting].after,
+                               detail=found[item.setting].detail) if item.setting in found else item
+                       for item in reports]
+            outcome = Outcome.UNKNOWN
+            detail = "after the last write: " + "; ".join(f"{item.setting.key} {item.detail}" for item in moved)
+    return ApplyReport(name, outcome, tuple(reports), snapshot, detail, moved)
+
+
+def _moved(session: Session, profile: Profile, registry: Registry) -> tuple[StepReport, ...]:
+    """Read the whole profile again and report every setting that is not at its value."""
+    moved = []
+    for setting in profile.settings:
+        try:
+            result = session.read_address(setting.address(registry))
+        except (ConnectionLost, NotConnected) as error:
+            moved.append(StepReport(setting, StepStatus.UNKNOWN, setting.value, None, f"was not read ({error})"))
+            continue
+        if not result.ok:
+            detail = f"was not read ({result.status.value})"
+        elif result.value != setting.value:
+            detail = f"is {result.value}, expected {setting.value}"
+        else:
+            continue
+        moved.append(StepReport(setting, StepStatus.UNKNOWN, setting.value, result.value, detail))
+    return tuple(moved)
 
 
 def _options(setting: Setting) -> dict:
@@ -610,6 +642,10 @@ def recovery_plan(report: ApplyReport, current: Mapping[Address, FieldState], *,
     touched = {(item.setting.key, item.setting.address(registry)) for item in report.steps
                if item.status in (StepStatus.CONFIRMED, StepStatus.CLAMPED, StepStatus.UNKNOWN)}
     settings = tuple(item for item in report.recovery.settings if (item.key, item.address(registry)) in touched)
+    # A setting that moved without being written was at the profile's value before.
+    saved = {(item.key, item.address(registry)) for item in report.recovery.settings}
+    settings += tuple(item.setting for item in report.moved
+                      if (item.setting.key, item.setting.address(registry)) not in saved)
     if not settings:
         return None
     profile = Profile(report.recovery.name, settings, created=report.recovery.created, notes=report.recovery.notes)

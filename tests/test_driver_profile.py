@@ -265,6 +265,46 @@ class ApplyTests(unittest.TestCase):
         self.assertIs(report.outcome, Outcome.NOT_SENT)
         self.assertIn("prerequisite", report.detail)
 
+    def after_last_write(self, device, prepared, action):
+        """Run action once the device has handled the plan's last write and its readback."""
+        handle, seen = device.handle, []
+
+        def hooked(packet):
+            replies = handle(packet)
+            seen.append(packet)
+            last = prepared.steps[-1].setting.address()
+            if len(seen) > 1 and packet.is_read and packet.address == last == seen[-2].address \
+                    and not seen[-2].is_read:
+                action()
+            return replies
+        device.handle = hooked
+
+    def test_a_setting_moved_by_a_later_write_leaves_the_outcome_unknown(self):
+        for key, value, written in (("shrink_h", 90, True), ("output_resolution", 3, False)):
+            with self.subTest(key=key):
+                session, _, device, prepared = self.prepare()
+                self.after_last_write(device, prepared, lambda: device.set(key, value))
+                report = profiles.apply(session, prepared)
+                self.assertIs(report.outcome, Outcome.UNKNOWN)
+                self.assertIn(f"{key} is {value}", report.detail)
+                self.assertEqual([item.setting.key for item in report.moved], [key])
+                self.assertEqual([item.setting.key for item in report.uncertain], [key] if written else [])
+                self.assertEqual(len(writes(device)), len(prepared.steps))  # Nothing is written again.
+                back = profiles.recovery_plan(report, profiles.read_current(session, report.recovery))
+                self.assertIn(key, [item.key for item in back.profile.settings])
+
+    def test_a_profile_that_cannot_be_read_again_is_unknown(self):
+        for fault in ("silent", "lost"):
+            with self.subTest(fault=fault):
+                session, transport, device, prepared = self.prepare()
+                self.after_last_write(device, prepared, lambda: (
+                    setattr(device, "silent", {"v_shift"}) if fault == "silent"
+                    else setattr(transport.faults, "disconnect_on_send", 1)))
+                report = profiles.apply(session, prepared)
+                self.assertIs(report.outcome, Outcome.UNKNOWN)
+                self.assertIn("v_shift was not read", report.detail)
+                self.assertIsNotNone(report.recovery)
+
     def test_the_wrong_unit_is_refused_before_anything_is_kept_or_written(self):
         session, _, device, prepared = self.prepare()
         session.expected_identity = C2_6104A_IDENTITY
