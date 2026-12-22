@@ -238,7 +238,14 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(observed, {"firmware_version", "hours_in_use", "air_temperature", "preset_number",
                                     "output_enable", "output_resolution", "output_image_type", "window_source",
                                     "source_resolution", "window_enable", "h_shift", "transition_type",
-                                    "regulator_temperature", "pld_temperature", "fan1_status", "psu1_status"})
+                                    "regulator_temperature", "pld_temperature", "fan1_status", "psu1_status",
+                                    "product_type", "board_type", "power_cycles", "board_temperature", "fan_speed",
+                                    "resolution_count", "firmware_updates", "aspect_adjust", "aspect_change",
+                                    "v_shift", "zoom_h", "zoom_v", "shrink_enable", "shrink_h", "shrink_v",
+                                    "smoothing", "aspect_correct"})
+        written = {item.key for item in REGISTRY if item.validation >= Validation.WRITE_OBSERVED}
+        self.assertEqual(written, {"h_shift", "v_shift", "zoom_h", "zoom_v", "shrink_enable", "shrink_h",
+                                   "shrink_v", "smoothing", "aspect_correct", "transition_type"})
         self.assertFalse(any(item.validation is Validation.HARDWARE_VALIDATED for item in REGISTRY))
 
     def test_nonvolatile_and_timing_functions_are_never_writable(self):

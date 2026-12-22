@@ -5,18 +5,18 @@ Generated from the driver registry by `pycorio2-driver functions --markdown`.
 | Key | Function | Scope | Access | Range or values | Safety | Validation | Manual | Notes |
 |---|---|---|---|---|---|---|---|---|
 | `firmware_version` | `0x0D2` | system | read |  | read_only | read_observed: 0x23A (570) | p.53 SW (Software version) | Reported as a plain integer; how it maps to the displayed version is not confirmed. |
-| `product_type` | `0x0C4` | system | read |  | read_only | no_reply_observed: Timed out | p.53 PT (Product type) |  |
-| `board_type` | `0x0C2` | system | read |  | read_only | documented | p.53 BT (Board type) |  |
-| `resolution_count` | `0x0D8` | system | read |  | read_only | documented | p.54 Resolutions | The manual's example screen shows 88. |
+| `product_type` | `0x0C4` | system | read |  | read_only | read_observed: 118 | p.53 PT (Product type) | Timed out in the first standalone tests; the cause is unknown. |
+| `board_type` | `0x0C2` | system | read |  | read_only | read_observed: 94 | p.53 BT (Board type) |  |
+| `resolution_count` | `0x0D8` | system | read |  | read_only | read_observed: 68 | p.54 Resolutions | The manual's example screen shows 88. |
 | `still_image_count` | `0x0D9` | system | read |  | read_only | documented | p.54 Number of Still Images / Testcards |  |
-| `power_cycles` | `0x0D6` | system | read |  | read_only | no_reply_observed: Timed out | p.54 Power cycles |  |
-| `firmware_updates` | `0x0DD` | system | read |  | read_only | documented | p.54 Firmware updates |  |
+| `power_cycles` | `0x0D6` | system | read |  | read_only | read_observed: 67, then 68 | p.54 Power cycles | Timed out in the first standalone tests; the cause is unknown. |
+| `firmware_updates` | `0x0DD` | system | read |  | read_only | read_observed: 3 | p.54 Firmware updates |  |
 | `hours_in_use` | `0x0D7` | system | read | h | read_only | read_observed: 0x01629F (90783) | p.54 Hours in use | The observed value is large for hours; the unit is unconfirmed. |
-| `board_temperature` | `0x0CD` | system | read | C | read_only | no_reply_observed: Timed out | p.54 Board temp. (deg.C) |  |
+| `board_temperature` | `0x0CD` | system | read | C | read_only | read_observed: 36 | p.54 Board temp. (deg.C) | Timed out in the first standalone tests; the cause is unknown. |
 | `air_temperature` | `0x148` | system | read | C | read_only | read_observed: 30 | p.54 Air temp. (deg.C) |  |
 | `regulator_temperature` | `0x147` | system | read | C | read_only | read_observed: 38 | p.54 Regulators temp.(deg.C) |  |
 | `pld_temperature` | `0x111` | system | read | C | read_only | read_observed: 31 | p.54 PLD temp. (deg.C) |  |
-| `fan_speed` | `0x0CE` | system | read | rpm | read_only | no_reply_observed: Timed out | p.54 Fan speed (rpm) |  |
+| `fan_speed` | `0x0CE` | system | read | rpm | read_only | read_observed: 6272 | p.54 Fan speed (rpm) | Timed out in the first standalone tests; the cause is unknown. |
 | `fan1_status` | `0x271` | system | read | 0 OK, 1 Fast, 2 Slow, 3 STOP | read_only | read_observed: 0, with a beep | p.54 Fan 1 status | Each read makes the C2-6104A beep once (2026-12-20), so it is refused unless the caller allows it. |
 | `psu1_status` | `0x27F` | system | read | 0 Fault, 1 NoPower, 2 OK, 3 Missing | read_only | read_observed: 0, with a beep | p.54 PSU 1 status | Each read makes the C2-6104A beep once (2026-12-20), so it is refused unless the caller allows it. |
 | `options_installed` | `0x264` | system | read |  | read_only | documented | p.55 Options installed or attached | Bit 15 is Ethernet. |
@@ -45,8 +45,8 @@ Generated from the driver registry by `pycorio2-driver functions --markdown`.
 | `source_resolution` | `0x0F8` | window | read |  | read_only | read_observed: 10 on window A | p.46 Source resolution | The detected input timing's database entry. The source sets it, not the driver. |
 | `window_enable` | `0x12B` | window | read_write |  | reversible (high impact) | read_observed: 1 on window A | p.46 Window Enable |  |
 | `zoom` | `0x086` | window | read_write | 100..1000 % | reversible | documented | p.46 Zoom level % |  |
-| `zoom_h` | `0x103` | window | read_write | 100..1000 % | reversible | documented | p.46 Zoom level H % | Used only in Advanced aspect adjust mode. |
-| `zoom_v` | `0x105` | window | read_write | 100..1000 % | reversible | documented | p.47 Zoom level V % | Used only in Advanced aspect adjust mode. |
+| `zoom_h` | `0x103` | window | read_write | 100..1000 % | reversible | write_observed: 132, set 137, restored 132, both seen on screen | p.46 Zoom level H % | Used only in Advanced aspect adjust mode. |
+| `zoom_v` | `0x105` | window | read_write | 100..1000 % | reversible | write_observed: 127, set 132, restored 127, both seen on screen | p.47 Zoom level V % | Used only in Advanced aspect adjust mode. |
 | `aspect_ratio_in` | `0x107` | window | read |  | read_only | documented | p.47 Aspect ratio in | Documented as 0.1:1-9.99:1; the payload scaling is unconfirmed. |
 | `pan_h` | `0x09F` | window | read_write | 0..100 % | reversible | documented | p.47 H/V zoom pan % (H) |  |
 | `pan_v` | `0x0A0` | window | read_write | 0..100 % | reversible | documented | p.47 H/V zoom pan % (V) |  |
@@ -54,23 +54,23 @@ Generated from the driver registry by `pycorio2-driver functions --markdown`.
 | `crop_h` | `0x223` | window | read_write | 0..100 % | reversible | documented | p.47 H/V crop % (H) |  |
 | `crop_v` | `0x224` | window | read_write | 0..100 % | reversible | documented | p.47 H/V crop % (V) |  |
 | `h_shift` | `0x0AD` | window | read_write | -4096..4096 | reversible | write_observed: Read 72, set 82, read back 82, restored 72; front-panel changes reported | p.47 H/V out shift (H) |  |
-| `v_shift` | `0x0AE` | window | read_write | -4096..4096 | reversible | documented | p.47 H/V out shift (V) |  |
+| `v_shift` | `0x0AE` | window | read_write | -4096..4096 | reversible | write_observed: 5, set 10, restored 5; the restore was seen | p.47 H/V out shift (V) |  |
 | `shrink` | `0x087` | window | read_write | 10..100 % | reversible | documented | p.47 Shrink level % |  |
-| `shrink_h` | `0x104` | window | read_write | 10..100 % | reversible | documented | p.47 Shrink level H % | Used only in Advanced aspect adjust mode. |
-| `shrink_v` | `0x106` | window | read_write | 10..100 % | reversible | documented | p.47 Shrink level V % | Used only in Advanced aspect adjust mode. |
-| `shrink_enable` | `0x18E` | window | read_write |  | reversible | documented | p.47 Shrink enable |  |
+| `shrink_h` | `0x104` | window | read_write | 10..100 % | reversible | write_observed: 100, set 80, restored 100; seen with shrink on | p.47 Shrink level H % | With shrink_enable off it reads back but the picture does not change. Used only in Advanced aspect adjust mode. |
+| `shrink_v` | `0x106` | window | read_write | 10..100 % | reversible | write_observed: 100, set 80, restored 100, with shrink on | p.47 Shrink level V % | Not written with shrink_enable off. Used only in Advanced aspect adjust mode. |
+| `shrink_enable` | `0x18E` | window | read_write |  | reversible | write_observed: 0, set 1 with both shrinks at 100, restored 0 | p.47 Shrink enable |  |
 | `shrink_pos_h` | `0x0DA` | window | read_write | 0..100 % | reversible | documented | p.47 H/V shr. pos.% (H) |  |
 | `shrink_pos_v` | `0x0DB` | window | read_write | 0..100 % | reversible | documented | p.47 H/V shr. pos.% (V) |  |
-| `aspect_change` | `0x190` | window | read_write | 0 Normal, 1 Letterbox, 2 Pillarbox | reversible | documented | p.47 Aspect change |  |
-| `aspect_adjust` | `0x102` | window | read_write | 0 Simple, 1 Advanced, 2 Pixel | reversible | documented | p.47 Aspect adjust | Advanced enables the separate H and V zoom and shrink levels. |
+| `aspect_change` | `0x190` | window | read_write | 0 Normal, 1 Letterbox, 2 Pillarbox | reversible | read_observed: 0 | p.47 Aspect change |  |
+| `aspect_adjust` | `0x102` | window | read_write | 0 Simple, 1 Advanced, 2 Pixel | reversible | read_observed: 1 (Advanced) | p.47 Aspect adjust | Advanced enables the separate H and V zoom and shrink levels. |
 | `flicker_reduction` | `0x092` | window | read_write | 0 Off, 1 Low, 2 Med, 3 High | reversible | documented | p.47 Flicker reduction |  |
-| `smoothing` | `0x0A1` | window | read_write | 0 Off, 1 Med, 2 High, 3 Auto | reversible | documented | p.47 Image smoothing |  |
+| `smoothing` | `0x0A1` | window | read_write | 0 Off, 1 Med, 2 High, 3 Auto | reversible | write_observed: 3, set 0, restored 3; no visible effect noted | p.47 Image smoothing |  |
 | `flip` | `0x095` | window | read_write | 0 Off, 1 Horiz., 2 Vertical, 3 H & V | reversible | documented | p.47 Image flip |  |
 | `temporal_interpolation` | `0x229` | window | read_write |  | reversible | documented | p.47 Temporal interpolation |  |
 | `layer_priority` | `0x144` | window | read_write | 0..5 | reversible | documented | p.48 Layer priority | Other layers move automatically. |
 | `transition_type` | `0x112` | window | read_write | 0 Cut, 1 Fade, 2 Wipe, 3 Push | reversible | write_observed: Wipe sent and acknowledged (docs/PROTOCOL.md) | p.52 Transition type |  |
 | `take` | `0x11E` | window | trigger | 1..1 | action (high impact) | documented | p.46 Take |  |
-| `aspect_correct` | `0x240` | source | read_write | 0 Fill, 1 Aspect, 2 H-fit, 3 V-fit, 4 1:1 | reversible | documented | p.50 Aspect correct | Per source (CHA 0x10-0x5F). Reportedly not retained across preset recall or power cycles. |
+| `aspect_correct` | `0x240` | source | read_write | 0 Fill, 1 Aspect, 2 H-fit, 3 V-fit, 4 1:1 | reversible | write_observed: Fill, Aspect, Fill on RGB2 only | p.50 Aspect correct | Per source (CHA 0x10-0x5F). Reportedly not retained across preset recall or power cycles. |
 | `tl_left` | `0x0B6` | source | read_write | -100..100 | reversible | documented | p.50 TL pos. adj. (left) |  |
 | `tl_top` | `0x0B7` | source | read_write | -100..100 | reversible | documented | p.50 TL pos. adj. (top) |  |
 | `br_right` | `0x0DE` | source | read_write | -100..100 | reversible | documented | p.50 BR size adj. (right) |  |
