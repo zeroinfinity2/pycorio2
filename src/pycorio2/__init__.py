@@ -7,7 +7,7 @@ from .profiles import ProfileStore, apply_profile, compare_profiles, validate_pr
 from .protocol import Address, Flag, Packet, decode, decode_signed, encode_signed
 from .reconnect import ConnectionSnapshot, ConnectionState, ConnectionStatus, ReconnectingCorio2
 
-__version__ = "0.4.0a4"
+__version__ = "0.4.0"
 
 __all__ = [
     "Address", "Corio2", "CorioError", "ConnectionLost", "FIELDS", "GEOMETRY_WRITE_RANGES", "Flag",

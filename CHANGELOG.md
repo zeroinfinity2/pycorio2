@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.4.0a4 — Safer profiles, and the evidence in one place
+## 0.4.0 — Safer profiles, and the evidence in one place
+
+The first release that is not a prerelease.
 
 Tested offline only. No result below comes from a new hardware test.
 

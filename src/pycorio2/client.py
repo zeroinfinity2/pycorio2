@@ -348,7 +348,7 @@ class Corio2:
             raise UnsupportedOperation("Writes disabled; opt in with allow_writes=True")
         identity = self.identity()
         if identity != {"product_id": 118, "board_id": 94, "firmware": 570}:
-            raise UnsupportedOperation("Writes limited to the tested identity/firmware in this alpha")
+            raise UnsupportedOperation("Writes limited to the tested identity/firmware")
         context = self._context()
         self._validate_context(context)
         return context
@@ -407,7 +407,7 @@ class Corio2:
             raise UnsupportedOperation("Only Fill and Aspect have independent live write tests")
         with self._operation:
             context = self._write_guard()
-            # Restrict this first alpha to the exact source tested.
+            # Restricted to the exact source tested.
             if context["window_source"] != 0x11:
                 raise UnsupportedOperation("Only source 0x11 has been hardware write-tested")
             if expected_context is not None and context != expected_context:
