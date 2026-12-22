@@ -2,7 +2,7 @@ import unittest
 from dataclasses import replace
 
 from pycorio2.driver import protocol
-from pycorio2.driver.errors import NotPermitted, ParseFault, ValidationError
+from pycorio2.driver.errors import NotPermitted, ParseFault, UnknownFunction, ValidationError
 from pycorio2.driver.protocol import Address, ParseIssue
 from pycorio2.driver.registry import REGISTRY, Registry, Validation
 from pycorio2.driver.session import (DeviceUpdate, Outcome, ReadStatus, Session, StrayRefusal, WritePolicy)
@@ -90,8 +90,27 @@ class ReadTests(unittest.TestCase):
         device.set("h_shift", -22)
         self.assertEqual(session.read("h_shift").value, -22)
 
+    def test_the_simulator_answers_as_the_unit_does(self):
+        session, _, _, _, _ = build()
+        for key, value in (("product_type", 118), ("board_type", 94), ("firmware_version", 570),
+                           ("power_cycles", 68), ("board_temperature", 36), ("fan_speed", 6272),
+                           ("aspect_adjust", 1), ("zoom_h", 132), ("zoom_v", 127), ("v_shift", 5)):
+            with self.subTest(key=key):
+                self.assertEqual(session.read(key).value, value)
+
+    def test_the_simulator_takes_its_inputs_and_silent_reads_from_the_caller(self):
+        device = SimulatedCorio(inputs=("RGB1", "RGB2", "SDI1"), silent=("fan_speed",))
+        session = Session(LoopbackTransport(device, clock=FakeClock()))
+        session.open()
+        self.assertTrue(session.read("aspect_correct", source="SDI1").ok)
+        self.assertIs(session.read("aspect_correct", source="RGB3").status, ReadStatus.REJECTED)
+        self.assertIs(session.read("fan_speed").status, ReadStatus.NO_REPLY)
+        with self.assertRaises(UnknownFunction):
+            SimulatedCorio(silent=("nonsense",))
+
     def test_unsupported_optional_function_does_not_fail_the_session(self):
-        session, _, _, clock, _ = build()
+        session, _, device, clock, _ = build()
+        device.silent = {"product_type"}
         start = clock()
         result = session.read("product_type")
         self.assertIs(result.status, ReadStatus.NO_REPLY)
@@ -168,7 +187,7 @@ class ReadTests(unittest.TestCase):
         session, transport, _, _, _ = build()
         transport.faults.delay_next = 1.2
         self.assertIs(session.read("h_shift").status, ReadStatus.NO_REPLY)
-        self.assertEqual(session.read("v_shift").value, 0)
+        self.assertEqual(session.read("v_shift").value, 5)
         self.assertIs(session.cache.get(REGISTRY.get("h_shift").address()).status, FieldStatus.NO_REPLY)
 
     def test_stray_refusal_is_reported_not_applied(self):

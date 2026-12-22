@@ -250,7 +250,7 @@ class ClientTests(unittest.TestCase):
         bench.client._factory = factory
         bench.client.start()
         self.assertTrue(bench.online())
-        self.assertTrue(wait_for(lambda: bench.client.snapshot().value("air_temperature") == 30))
+        self.assertTrue(wait_for(lambda: bench.client.snapshot().value("air_temperature") == 29))
         request = protocol.read_request(REGISTRY.get("air_temperature").address()).encode()
         reads = [online for online, data in order if data == request]
         self.assertTrue(reads)

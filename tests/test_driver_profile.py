@@ -16,6 +16,7 @@ PROFILE_WRITES = WritePolicy(enabled=True, allow_high_impact=True)
 def build(policy=WritePolicy()):
     clock = FakeClock()
     device = SimulatedCorio()
+    device.set("aspect_adjust", 0)  # Simple, so that a profile has the mode to change as well.
     transport = LoopbackTransport(device, clock=clock, faults=Faults())
     session = Session(transport, clock=clock, policy=policy)
     session.open()
