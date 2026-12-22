@@ -5,7 +5,8 @@ from pycorio2.driver import protocol
 from pycorio2.driver.errors import NotPermitted, ParseFault, UnknownFunction, ValidationError
 from pycorio2.driver.protocol import Address, ParseIssue
 from pycorio2.driver.registry import REGISTRY, Registry, Validation
-from pycorio2.driver.session import (C2_6104A_IDENTITY, DeviceUpdate, Identity, Outcome, ReadStatus, Session, StrayRefusal, WritePolicy)
+from pycorio2.driver.session import (C2_6104A_IDENTITY, DeviceUpdate, Identity, Outcome, ReadStatus, Session,
+                                    StrayRefusal, WritePolicy)
 from pycorio2.driver.simulator import FakeClock, Faults, LoopbackTransport, SimulatedCorio
 from pycorio2.driver.state import Capability, FieldStatus, Origin
 
