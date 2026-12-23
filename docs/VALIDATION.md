@@ -48,6 +48,43 @@ Confirmed request and reply examples (each followed by CR):
 
 Error responses echo the rejected command without ACK; a valid unsolicited value and a valid solicited value have the same flag. The client matches the full address and, for writes, the requested payload. A clamped write can therefore expire rather than report a definitive ACK; this is intentionally treated as uncertain. A disconnected/timed-out session clears the cache. It cannot distinguish a same-address event coinciding with a request, and even repeated readbacks provide only best-effort consistency. A successful fresh read must not be interpreted as proof of causation.
 
+## TCP behaviour measured on a C2-6104A
+
+Measured on 2026-12-23 on one unit (118/94/570) with packet captures on a Linux
+host. Horizontal and vertical shift were moved by up to 10 and put back.
+
+- **Requests sent straight after a reply are often not acknowledged.** Of 389
+  requests sent within 10 ms of the unit's last reply, 148 were sent again by
+  the host's TCP after about 200 ms. Of 346 sent later than that, nearly all
+  45 ms or more after it, none were. `Session.write` sends its readback at once,
+  so it meets this often.
+- **The unit answers both copies.** The second reply has the form of an
+  unsolicited value, so a write that worked can come back as `UNKNOWN`,
+  "competing reports", with the requested value as both reply and readback. A
+  late copy can also carry the value before the one just written.
+- **A 50 ms pause before each request removes nearly all of it.** With the pause
+  2 of 531 requests were sent again, against 134 of 488 without. The median
+  verified write fell from about 350 ms to 185 ms. Bursts of 20 verified writes
+  were clean with 500 to 0 ms between them; a longer run with 0 ms had one late
+  reply after 30 writes, so leave about 50 ms.
+- **Use one connection at a time.** With a second client connected, a reply to
+  its request arrived on the first client's connection, one byte ahead in the
+  TCP sequence. The host holds such data back, and that connection never
+  recovers.
+- **A lost reply is not sent again by the unit.** The connection then stays
+  silent, and only a new one helps. One loss with a single client followed a
+  reply that reached the host but was not accepted. The host had counted four
+  packets with a bad IP header checksum in 10.5 hours, which may be the cause.
+- **Losses can repeat for an hour.** After a loss the next connection may be
+  accepted and stay mute. If it is closed with a request unacknowledged, the
+  host keeps resending that request. When the unit takes it some seconds later,
+  the connection opened meanwhile goes out of step and is lost too. Aborting the
+  mute connection (`SO_LINGER` on, 0 s) should prevent this. That follows from
+  the captures and has not been tried on the unit.
+- **Standby:** the unit answers reads in standby. Writing `standby` 0 woke it in
+  under 30 s. It came back with its stored power-on settings, and
+  `power_cycles` was one higher.
+
 ## Read-only Ethernet recovery acceptance
 
 1. Stop other control clients. Start `ReconnectingCorio2` with writes disabled and

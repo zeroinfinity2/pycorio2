@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Documentation:** TCP behaviour measured on a C2-6104A: request spacing,
+  double replies, one connection at a time, and repeated connection losses. See
+  the [validation notes](docs/VALIDATION.md#tcp-behaviour-measured-on-a-c2-6104a).
+  No code has changed.
+
 ## 0.4.0 — Safer profiles, and the evidence in one place
 
 The first release that is not a prerelease.

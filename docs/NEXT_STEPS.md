@@ -19,6 +19,17 @@ recorded in the [changelog](../CHANGELOG.md) and [validation notes](VALIDATION.m
 - Keep the separate profile and backup directories, schema 1, and existing
   context and shrink-dependency checks.
 
+## Driver pacing and connection loss
+
+From the [TCP measurements](VALIDATION.md#tcp-behaviour-measured-on-a-c2-6104a):
+
+- Hold each request until 50 ms after the last bytes received or the connection
+  opening, in the driver's transport, with the pause configurable.
+- Report a contended write as confirmed when reply and readback both equal the
+  requested value.
+- Abort a connection that is lost with a request outstanding, then check on the
+  unit that repeated losses stop.
+
 ## Release preparation
 
 Check the source distribution and wheel, including their MIT license metadata.
