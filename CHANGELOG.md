@@ -8,6 +8,8 @@
   double replies, one connection at a time, and repeated connection losses. See
   the [validation notes](docs/VALIDATION.md#tcp-behaviour-measured-on-a-c2-6104a).
   No code has changed.
+- **Documentation:** the `buzzer` setting has been written and read back on a
+  C2-6104A, and aborting a mute connection is in use on one.
 
 ## 0.4.0 — Safer profiles, and the evidence in one place
 

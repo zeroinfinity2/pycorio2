@@ -80,7 +80,8 @@ host. Horizontal and vertical shift were moved by up to 10 and put back.
   host keeps resending that request. When the unit takes it some seconds later,
   the connection opened meanwhile goes out of step and is lost too. Aborting the
   mute connection (`SO_LINGER` on, 0 s) should prevent this. That follows from
-  the captures and has not been tried on the unit.
+  the captures. An application has closed such connections this way on the unit
+  since 2026-12-23; whether it ends the repeated losses is not yet known.
 - **Standby:** the unit answers reads in standby. Writing `standby` 0 woke it in
   under 30 s. It came back with its stored power-on settings, and
   `power_cycles` was one higher.

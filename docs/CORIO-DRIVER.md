@@ -161,8 +161,9 @@ settings are blocked. The register reference records which operations have
 hardware evidence. RackIO's adapter uses that evidence to gate its live
 controls.
 
-The `buzzer` setting comes from the manual and has not been tried. Turning it
-off also silences the unit's front-panel confirmations.
+The `buzzer` setting was turned Off and On again on a C2-6104A on 2026-12-22 and
+read back each time. The manual says that Off also silences the unit's
+front-panel confirmations; that has not been checked by ear.
 
 To write only to the unit you expect, give its identity. Product, board and
 firmware are read once per connection before the first write, and a wrong or
