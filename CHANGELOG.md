@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Documentation:** the driver guide describes the command-line tool
+  `pycorio2-driver`: its options, commands, outcomes and exit codes.
 - **Documentation:** TCP behaviour measured on a C2-6104A: request spacing,
   double replies, one connection at a time, and repeated connection losses. See
   the [validation notes](docs/VALIDATION.md#tcp-behaviour-measured-on-a-c2-6104a).

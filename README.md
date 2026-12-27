@@ -256,7 +256,8 @@ three-field batch restore took approximately 5.75 seconds on the target device.
 
 For the polling driver used by RackIO, including its simulator, wider register
 coverage, profile planning and resolution export, see the
-[CORIO2 driver guide](docs/CORIO-DRIVER.md).
+[CORIO2 driver guide](docs/CORIO-DRIVER.md). Its command-line tool,
+`pycorio2-driver`, is described [there too](docs/CORIO-DRIVER.md#command-line-tool).
 
 Use `ReconnectingCorio2` in long-running Ethernet applications. Construction
 starts a background worker. The single-session `Corio2.tcp()` and CLI continue
